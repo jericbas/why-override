@@ -81,6 +81,7 @@ export async function refreshReason(context, selector) {
   const explanation = await askForExplanation({
     promptInterface,
     promptTimeoutSeconds: context.promptTimeoutSeconds,
+    promptQuestion: context.promptQuestion,
     reasonDocument,
     displaySelector,
   });
@@ -129,6 +130,7 @@ export async function refreshInteractive(context) {
   const explanation = await askForExplanation({
     promptInterface,
     promptTimeoutSeconds,
+    promptQuestion: context.promptQuestion,
     reasonDocument,
     displaySelector,
   });

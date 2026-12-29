@@ -58,7 +58,7 @@ export function isValidReasonRecord(record) {
 }
 
 export function getPromptTimeoutSeconds(manifest) {
-  const defaultTimeout = 10;
+  const defaultTimeout = 20;
   const envTimeout = process.env.OVERRIDE_TIMEOUT;
   const projectTimeout = manifest.config?.["why-override"]?.timeout;
   const configured = envTimeout !== undefined ? envTimeout : projectTimeout;

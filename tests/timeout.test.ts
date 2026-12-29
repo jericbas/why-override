@@ -56,7 +56,7 @@ test("interactive prompt uses project timeout when env is absent", async () => {
   }
 });
 
-test("invalid env timeout warns and falls back to ten seconds", async () => {
+test("invalid env timeout warns and falls back to twenty seconds", async () => {
   const fixtureRoot = await createFixture(undefined, 1);
   try {
     const reasonStorePath = join(fixtureRoot, ".override-reasons.json");
@@ -72,23 +72,23 @@ test("invalid env timeout warns and falls back to ten seconds", async () => {
       ["install", "--no-audit", "--no-fund"],
       undefined,
       { OVERRIDE_TIMEOUT: "0" },
-      15000,
+      25000,
     );
 
     expect(result.exitCode).toBe(0);
     expect(result.output).toContain("invalid override prompt timeout");
-    expect(result.output).toContain("Timed out after 10 seconds");
-    expect(Date.now() - start).toBeGreaterThanOrEqual(9500);
-    expect(Date.now() - start).toBeLessThan(15000);
+    expect(result.output).toContain("Timed out after 20 seconds");
+    expect(Date.now() - start).toBeGreaterThanOrEqual(19500);
+    expect(Date.now() - start).toBeLessThan(25000);
     expect(
       JSON.stringify(JSON.parse(await readFile(reasonStorePath, "utf8"))),
     ).toBe(JSON.stringify(JSON.parse(emptyReasonStore)));
   } finally {
     await rm(fixtureRoot, { recursive: true, force: true });
   }
-});
+}, 30000);
 
-test("invalid project timeout warns and falls back to ten seconds", async () => {
+test("invalid project timeout warns and falls back to twenty seconds", async () => {
   const fixtureRoot = await createFixture({ "is-number": "7.0.0" }, 1.5);
   try {
     await writeFile(

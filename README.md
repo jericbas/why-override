@@ -120,7 +120,7 @@ Documented reasons are displayed in a formatted, color-coded table showing the p
 └─────────────┴──────────┴───────────┴─────────────────────┴──────────────────────┘
 ```
 
-For undocumented selectors, an interactive terminal asks `Why do you need to override this? <selector> (auto-skips in 10s)` with a real-time countdown. Whenever you type input, the countdown timer resets automatically using a debounced handler so you are never cut off mid-sentence.
+For undocumented selectors, an interactive terminal asks `Why do you need to override this? <selector> (auto-skips in 20s)` with a real-time countdown. Whenever you type input, the countdown timer resets automatically using a debounced handler so you are never cut off mid-sentence.
 
 If any reasons have already been entered in the project, the prompt displays them as a numbered list (`1..N`). You can enter a number to reuse an existing rationale or type a new one.
 
@@ -233,10 +233,10 @@ The `doctor` command inspects your package lockfile or `node_modules` to determi
 
 ## Configuration and warnings
 
-The prompt timeout defaults to 10 seconds. Set `OVERRIDE_TIMEOUT` to a positive integer number of seconds to override it for one command:
+The prompt timeout defaults to 20 seconds. Set `OVERRIDE_TIMEOUT` to a positive integer number of seconds to override it for one command:
 
 ```sh
-OVERRIDE_TIMEOUT=20 npm install
+OVERRIDE_TIMEOUT=30 npm install
 ```
 
 Alternatively, set a project fallback in the root `package.json`:
@@ -245,13 +245,27 @@ Alternatively, set a project fallback in the root `package.json`:
 {
   "config": {
     "why-override": {
-      "timeout": 20
+      "timeout": 30
     }
   }
 }
 ```
 
-The environment variable takes precedence over project configuration. Invalid values, including zero, warn and fall back to 10 seconds.
+The environment variable takes precedence over project configuration. Invalid values, including zero, warn and fall back to 20 seconds.
+
+You can also customize the interactive prompt question text via `OVERRIDE_QUESTION` or `config["why-override"].question` in the root `package.json`:
+
+```json
+{
+  "config": {
+    "why-override": {
+      "question": "Please provide a Jira ticket or explanation for this override:"
+    }
+  }
+}
+```
+
+`OVERRIDE_QUESTION` takes precedence over project configuration. If the value is missing or empty, the prompt falls back to `"Why do you need to override this?"`. The override selector and `(auto-skips in Xs)` countdown continue to be appended.
 
 Reasons last updated 30 days ago or more receive a review advisory. Malformed records and records whose selectors are no longer present in root overrides also produce warnings. These conditions do not block installation or automatically rewrite or remove the reason file. Stale records must be cleaned up deliberately.
 

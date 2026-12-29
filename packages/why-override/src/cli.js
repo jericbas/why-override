@@ -7,7 +7,7 @@ import { runCheck } from "./check.js";
 import { color } from "./color.js";
 import { runDoctor } from "./doctor.js";
 import { runEnforce } from "./enforce.js";
-import { askForExplanation } from "./prompt.js";
+import { askForExplanation, getPromptQuestion } from "./prompt.js";
 import { runPrune } from "./prune.js";
 import {
   refreshInteractive,
@@ -32,6 +32,7 @@ const reasonStoreFilename = basename(reasonStorePath);
 const storeData = loadReasonStore(reasonStorePath, reasonStoreFilename);
 const { reasonDocument, reasonStoreMissing, reasonStoreWritable } = storeData;
 const promptTimeoutSeconds = getPromptTimeoutSeconds(manifest);
+const promptQuestion = getPromptQuestion(manifest);
 const promptInterface = process.stdin.isTTY
   ? createInterface({ input: process.stdin, output: process.stdout })
   : undefined;
@@ -67,6 +68,7 @@ const context = {
   reasonStoreMissing,
   reasonStoreWritable,
   promptTimeoutSeconds,
+  promptQuestion,
   promptInterface,
   selectors,
   reasonsBySelector,
@@ -149,6 +151,7 @@ try {
         const explanation = await askForExplanation({
           promptInterface,
           promptTimeoutSeconds,
+          promptQuestion,
           reasonDocument,
           displaySelector,
         });
