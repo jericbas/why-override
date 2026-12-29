@@ -1,4 +1,5 @@
 import { color } from "./color.js";
+import { isSatisfied } from "./doctor-deps.js";
 import {
   formatInstalledAt,
   formatSelector,
@@ -34,6 +35,14 @@ export function wrapText(text, width) {
   return lines;
 }
 
+function resolveOverrideSpec(target, manifest) {
+  if (!target.startsWith("$")) return target;
+  const ref = target.slice(1);
+  const resolved =
+    manifest?.dependencies?.[ref] ?? manifest?.devDependencies?.[ref];
+  return typeof resolved === "string" ? resolved : target;
+}
+
 export function printOverrideTable(entries, workspaceRoot, manifest) {
   if (entries.length === 0) {
     return;
@@ -48,11 +57,12 @@ export function printOverrideTable(entries, workspaceRoot, manifest) {
   ];
   const rows = entries.map(({ selector, reason }) => {
     const target = getOverrideTarget(manifest, selector) ?? "";
+    const targetSpec = resolveOverrideSpec(target, manifest);
     const installed = getInstalledInfo(selector, workspaceRoot);
     const versionStyle =
       installed.version === undefined
         ? color.dim
-        : installed.version === target
+        : target !== "" && isSatisfied(targetSpec, installed.version)
           ? color.green
           : color.yellow;
     return [

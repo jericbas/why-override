@@ -18,7 +18,9 @@ var color = {
   magenta: ansi("35;1")
 };
 function warnDiagnostic(message) {
-  console.warn(`\x1B[33;1m[why-override] Warning: ${message}\x1B[0m`);
+  const text = `[why-override] Warning: ${message}`;
+  const useWarnColor = Boolean(process.stderr.isTTY) && !process.env.NO_COLOR && process.env.TERM !== "dumb";
+  console.warn(useWarnColor ? `\x1B[33;1m${text}\x1B[0m` : text);
 }
 
 // packages/why-override/src/selectors.js
@@ -107,28 +109,31 @@ function formatInstalledAt(date) {
   const relative = elapsedMinutes < 1 ? "just now" : elapsedMinutes < 60 ? `${Math.floor(elapsedMinutes)}m ago` : elapsedMinutes < 60 * 24 ? `${Math.floor(elapsedMinutes / 60)}h ago` : `${Math.floor(elapsedMinutes / (60 * 24))}d ago`;
   return `${stamp} (${relative})`;
 }
-function lookupTargetInObject(obj, selector) {
-  if (obj === null || typeof obj !== "object") {
+function findTargetInObject(obj, selector, index) {
+  if (index >= selector.length || obj === null || typeof obj !== "object" || Array.isArray(obj)) {
     return;
   }
-  let current = obj;
-  let found = true;
-  for (const segment of selector) {
-    if (current !== null && typeof current === "object" && segment in current) {
-      current = current[segment];
-    } else {
-      found = false;
-      break;
+  let key = "";
+  for (let end = index + 1;end <= selector.length; end++) {
+    key = end === index + 1 ? selector[index] : `${key}/${selector[end - 1]}`;
+    if (!Object.hasOwn(obj, key))
+      continue;
+    const value = obj[key];
+    if (end === selector.length) {
+      if (typeof value === "string")
+        return value;
+      continue;
+    }
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+      const nested = findTargetInObject(value, selector, end);
+      if (nested !== undefined)
+        return nested;
     }
   }
-  if (found && typeof current === "string") {
-    return current;
-  }
-  const joinedKey = selector.join("/");
-  if (typeof obj[joinedKey] === "string") {
-    return obj[joinedKey];
-  }
   return;
+}
+function lookupTargetInObject(obj, selector) {
+  return findTargetInObject(obj, selector, 0);
 }
 function getOverrideTarget(manifest, selector) {
   const sources = [
@@ -1081,6 +1086,13 @@ function wrapText(text, width) {
   }
   return lines;
 }
+function resolveOverrideSpec(target, manifest) {
+  if (!target.startsWith("$"))
+    return target;
+  const ref = target.slice(1);
+  const resolved = manifest?.dependencies?.[ref] ?? manifest?.devDependencies?.[ref];
+  return typeof resolved === "string" ? resolved : target;
+}
 function printOverrideTable(entries, workspaceRoot, manifest) {
   if (entries.length === 0) {
     return;
@@ -1094,8 +1106,9 @@ function printOverrideTable(entries, workspaceRoot, manifest) {
   ];
   const rows = entries.map(({ selector, reason }) => {
     const target = getOverrideTarget(manifest, selector) ?? "";
+    const targetSpec = resolveOverrideSpec(target, manifest);
     const installed = getInstalledInfo(selector, workspaceRoot);
-    const versionStyle = installed.version === undefined ? color.dim : installed.version === target ? color.green : color.yellow;
+    const versionStyle = installed.version === undefined ? color.dim : target !== "" && isSatisfied(targetSpec, installed.version) ? color.green : color.yellow;
     return [
       { text: formatSelector(selector), style: color.bold },
       { text: target, style: color.magenta },
@@ -1309,41 +1322,8 @@ function findReasonStorePath(root) {
 }
 
 // packages/why-override/src/cli.js
-var workspaceRoot = findWorkspaceRoot();
-var manifest = JSON.parse(readFileSync5(resolve4(workspaceRoot, "package.json"), "utf8"));
-var reasonStorePath = findReasonStorePath(workspaceRoot);
-var reasonStoreFilename = basename(reasonStorePath);
-var storeData = loadReasonStore(reasonStorePath, reasonStoreFilename);
-var { reasonDocument, reasonStoreMissing, reasonStoreWritable } = storeData;
-var promptTimeoutSeconds = getPromptTimeoutSeconds(manifest);
-var promptQuestion = getPromptQuestion(manifest);
-var promptInterface = process.stdin.isTTY ? createInterface({ input: process.stdin, output: process.stdout }) : undefined;
-var selectors = collectAllManifestSelectors(manifest);
-var isCheck = process.argv[2] === "check" || process.argv.includes("--check") || process.argv.includes("--ci");
-var isPrune = process.argv[2] === "prune" || process.argv[2] === "clean" || process.argv.includes("--prune") || process.argv.includes("--clean");
-var isDoctor = process.argv[2] === "doctor" || process.argv.includes("--doctor");
-var { reasonsBySelector, workspacesBySelector } = validateReasons({
-  reasonDocument,
-  selectors,
-  manifest,
-  warn: !isCheck && !isPrune && !isDoctor
-});
-var context = {
-  workspaceRoot,
-  manifest,
-  reasonStorePath,
-  reasonStoreFilename,
-  reasonText: storeData.reasonText,
-  reasonDocument,
-  reasonStoreMissing,
-  reasonStoreWritable,
-  promptTimeoutSeconds,
-  promptQuestion,
-  promptInterface,
-  selectors,
-  reasonsBySelector,
-  workspacesBySelector
-};
+var wantsHelp = process.argv.includes("--help") || process.argv.includes("-h");
+var wantsVersion = process.argv.includes("--version") || process.argv.includes("-v");
 function printHelp() {
   console.log(`why-override - Document and review package dependency overrides
 
@@ -1355,71 +1335,119 @@ Usage:
   why-override refresh             Interactively update reasons
   why-override refresh --all       Prompt to re-enter reasons for all overrides
   why-override refresh '<selector>' Update reason for a specific selector
+  why-override --version, -v       Print the CLI version
 `);
 }
-try {
-  if (process.argv.includes("--help") || process.argv.includes("-h")) {
-    printHelp();
-  } else if (process.argv[2] === "refresh" && !ensureReasonStoreWritable(context)) {
-    process.exitCode = 1;
-  } else if (isCheck) {
-    runCheck(context);
-  } else if (isPrune) {
-    runPrune(context);
-  } else if (isDoctor) {
-    runDoctor(context);
-  } else if (process.argv[2] === "refresh") {
-    if (process.argv[3] === "--all" || process.argv[3] === "-a") {
-      for (const selector of selectors) {
-        await refreshReason(context, selector);
-      }
-      if (selectors.length > 0) {
-        console.log(color.dim(`Note: please check ${reasonStoreFilename} if you want to check and edit reasons manually.`));
-      }
-    } else if (process.argv.length === 3) {
-      await refreshInteractive(context);
-    } else {
-      let selector;
-      try {
-        selector = JSON.parse(process.argv[3] ?? "");
-      } catch {
-        selector = undefined;
-      }
-      const isSingle = Array.isArray(selector) && selector.length > 0 && selector.every((seg) => typeof seg === "string" && seg.length > 0);
-      const isMulti = Array.isArray(selector) && selector.length > 0 && selector.every((item) => Array.isArray(item) && item.length > 0 && item.every((seg) => typeof seg === "string" && seg.length > 0));
-      if (process.argv.length !== 4 || !isSingle && !isMulti) {
-        console.error(`Usage: why-override refresh '["package", "nested-selector"]' or why-override refresh --all`);
-        process.exitCode = 1;
-      } else if (isSingle) {
-        await refreshReason(context, selector);
-        console.log(color.dim(`Note: please check ${reasonStoreFilename} if you want to check and edit reasons manually.`));
-      } else if (isMulti) {
-        const displaySelector = selector.map(formatSelector).join(", ");
-        const explanation = await askForExplanation({
-          promptInterface,
-          promptTimeoutSeconds,
-          promptQuestion,
-          reasonDocument,
-          displaySelector
-        });
-        if (explanation !== undefined && explanation !== "") {
-          let anyChanged = false;
-          for (const item of selector) {
-            if (updateSelectorReason(context, item, explanation)) {
-              anyChanged = true;
+function printVersion() {
+  try {
+    const pkg = JSON.parse(readFileSync5(new URL("../package.json", import.meta.url), "utf8"));
+    console.log(pkg.version ?? "unknown");
+  } catch {
+    console.log("unknown");
+  }
+}
+if (wantsHelp) {
+  printHelp();
+} else if (wantsVersion) {
+  printVersion();
+} else {
+  const workspaceRoot = findWorkspaceRoot();
+  const manifest = JSON.parse(readFileSync5(resolve4(workspaceRoot, "package.json"), "utf8"));
+  const reasonStorePath = findReasonStorePath(workspaceRoot);
+  const reasonStoreFilename = basename(reasonStorePath);
+  const storeData = loadReasonStore(reasonStorePath, reasonStoreFilename);
+  const { reasonDocument, reasonStoreMissing, reasonStoreWritable } = storeData;
+  const promptTimeoutSeconds = getPromptTimeoutSeconds(manifest);
+  const promptQuestion = getPromptQuestion(manifest);
+  const promptInterface = process.stdin.isTTY ? createInterface({ input: process.stdin, output: process.stdout }) : undefined;
+  const selectors = collectAllManifestSelectors(manifest);
+  const isCheck = process.argv[2] === "check" || process.argv.includes("--check") || process.argv.includes("--ci");
+  const isPrune = process.argv[2] === "prune" || process.argv[2] === "clean" || process.argv.includes("--prune") || process.argv.includes("--clean");
+  const isDoctor = process.argv[2] === "doctor" || process.argv.includes("--doctor");
+  const { reasonsBySelector, workspacesBySelector } = validateReasons({
+    reasonDocument,
+    selectors,
+    manifest,
+    warn: !isCheck && !isPrune && !isDoctor
+  });
+  const context = {
+    workspaceRoot,
+    manifest,
+    reasonStorePath,
+    reasonStoreFilename,
+    reasonText: storeData.reasonText,
+    reasonDocument,
+    reasonStoreMissing,
+    reasonStoreWritable,
+    promptTimeoutSeconds,
+    promptQuestion,
+    promptInterface,
+    selectors,
+    reasonsBySelector,
+    workspacesBySelector
+  };
+  try {
+    if (process.argv[2] === "refresh" && !ensureReasonStoreWritable(context)) {
+      process.exitCode = 1;
+    } else if (isCheck) {
+      runCheck(context);
+    } else if (isPrune) {
+      runPrune(context);
+    } else if (isDoctor) {
+      runDoctor(context);
+    } else if (process.argv[2] === "refresh") {
+      if (process.argv[3] === "--all" || process.argv[3] === "-a") {
+        for (const selector of selectors) {
+          await refreshReason(context, selector);
+        }
+        if (selectors.length > 0) {
+          console.log(color.dim(`Note: please check ${reasonStoreFilename} if you want to check and edit reasons manually.`));
+        }
+      } else if (process.argv.length === 3) {
+        await refreshInteractive(context);
+      } else {
+        let selector;
+        try {
+          selector = JSON.parse(process.argv[3] ?? "");
+        } catch {
+          selector = undefined;
+        }
+        const isSingle = Array.isArray(selector) && selector.length > 0 && selector.every((seg) => typeof seg === "string" && seg.length > 0);
+        const isMulti = Array.isArray(selector) && selector.length > 0 && selector.every((item) => Array.isArray(item) && item.length > 0 && item.every((seg) => typeof seg === "string" && seg.length > 0));
+        if (process.argv.length !== 4 || !isSingle && !isMulti) {
+          console.error(`Usage: why-override refresh '["package", "nested-selector"]' or why-override refresh --all`);
+          process.exitCode = 1;
+        } else if (isSingle) {
+          await refreshReason(context, selector);
+          console.log(color.dim(`Note: please check ${reasonStoreFilename} if you want to check and edit reasons manually.`));
+        } else if (isMulti) {
+          const displaySelector = selector.map(formatSelector).join(", ");
+          const explanation = await askForExplanation({
+            promptInterface,
+            promptTimeoutSeconds,
+            promptQuestion,
+            reasonDocument,
+            displaySelector
+          });
+          if (explanation !== undefined && explanation !== "") {
+            let anyChanged = false;
+            for (const item of selector) {
+              if (updateSelectorReason(context, item, explanation)) {
+                anyChanged = true;
+              }
+            }
+            if (anyChanged) {
+              writeFileSync4(reasonStorePath, context.reasonText);
             }
           }
-          if (anyChanged) {
-            writeFileSync4(reasonStorePath, context.reasonText);
-          }
+          console.log(color.dim(`Note: please check ${reasonStoreFilename} if you want to check and edit reasons manually.`));
         }
-        console.log(color.dim(`Note: please check ${reasonStoreFilename} if you want to check and edit reasons manually.`));
       }
+    } else {
+      const isReenter = process.argv.includes("--reenter") || process.argv.includes("--re-enter");
+      await runEnforce(context, isReenter);
     }
-  } else {
-    const isReenter = process.argv.includes("--reenter") || process.argv.includes("--re-enter");
-    await runEnforce(context, isReenter);
+  } finally {
+    promptInterface?.close();
   }
-} finally {
-  promptInterface?.close();
 }
