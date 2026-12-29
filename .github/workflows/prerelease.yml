@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       dist_tag:
-        description: 'npm dist-tag (e.g. beta, alpha, next, canary)'
+        description: 'npm dist-tag (e.g. beta, alpha, next, rc, canary)'
         required: true
         type: choice
         options:
@@ -31,7 +31,7 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
   id-token: write
 
 jobs:
@@ -55,14 +55,19 @@ jobs:
 
       - name: Bump package version
         id: bump
+        env:
+          DIST_TAG: ${{ inputs.dist_tag }}
+          BUMP: ${{ inputs.bump_type }}
         run: |
-          DIST_TAG="${{ inputs.dist_tag }}"
-          BUMP="${{ inputs.bump_type }}"
-
           if [ "$BUMP" = "canary-sha" ]; then
-            BASE_VERSION=$(node -p "require('./packages/why-override/package.json').version.split('-')[0]")
+            BASE_VERSION=$(node -e '
+              const raw = require("./packages/why-override/package.json").version;
+              const parts = raw.split("-")[0].split(".").map(Number);
+              parts[2] += 1;
+              console.log(parts.join("."));
+            ')
             SHORT_SHA=$(git rev-parse --short HEAD)
-            TARGET_VERSION="${BASE_VERSION}-${DIST_TAG}.${SHORT_SHA}"
+            TARGET_VERSION="${BASE_VERSION}-${DIST_TAG}.sha-${SHORT_SHA}"
             npm version "$TARGET_VERSION" --workspace=packages/why-override --no-git-tag-version --allow-same-version
           else
             npm version "$BUMP" --preid="$DIST_TAG" --workspace=packages/why-override --no-git-tag-version
@@ -77,17 +82,23 @@ jobs:
 
       - name: Dry run verification
         if: ${{ inputs.dry_run }}
+        env:
+          TARGET_VERSION: ${{ steps.bump.outputs.version }}
+          DIST_TAG: ${{ inputs.dist_tag }}
         run: |
           echo "Dry run mode active. Verifying package tarball without publishing..."
           npm pack --dry-run --workspace=packages/why-override
-          echo "Dry run successful for why-override@${{ steps.bump.outputs.version }} (--tag ${{ inputs.dist_tag }})"
+          echo "Dry run successful for why-override@${TARGET_VERSION} (--tag ${DIST_TAG})"
 
       - name: Publish to npm with retry
         if: ${{ !inputs.dry_run }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TARGET_VERSION: ${{ steps.bump.outputs.version }}
+          DIST_TAG: ${{ inputs.dist_tag }}
         run: |
-          DIST_TAG="${{ inputs.dist_tag }}"
           for i in 1 2 3; do
-            echo "Attempt $i to publish why-override@${{ steps.bump.outputs.version }} with tag '$DIST_TAG'..."
+            echo "Attempt $i to publish why-override@${TARGET_VERSION} with tag '${DIST_TAG}'..."
             if npm publish --workspace=packages/why-override --access public --tag "$DIST_TAG" --provenance; then
               echo "Published successfully on attempt $i"
               exit 0
@@ -97,6 +108,3 @@ jobs:
           done
           echo "Failed to publish after 3 attempts."
           exit 1
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-

@@ -115,9 +115,10 @@ If an emergency manual publish is required, use GitHub Actions' `workflow_dispat
 
 ### Pre-releases
 
-Pre-releases (e.g., `alpha`, `beta`, `rc`, `next`) allow testing upcoming changes without affecting production users.
+Pre-releases (`alpha`, `beta`, `rc`, `next`, `canary`) let testers try upcoming changes without affecting production `latest` users.
 
 #### 1. Dist-tag requirement
+
 npm assigns the `latest` dist-tag by default. **Pre-releases must always be published with a custom tag** (such as `--tag beta` or `--tag next`):
 ```sh
 npm publish --workspace=packages/why-override --access public --tag beta
@@ -129,18 +130,16 @@ npm install why-override@beta
 npx why-override@next
 ```
 
-#### 2. Pre-release approaches
+#### 2. On-demand pre-releases via GitHub Actions
 
-- **Canary / On-demand pre-releases via GitHub Actions:**
-  Trigger the automated **Publish Prerelease** workflow (`.github/workflows/prerelease.yml`) via `workflow_dispatch` in GitHub Actions:
-  1. Select the target branch.
-  2. Choose the dist-tag (`beta`, `alpha`, `next`, `canary`, or `rc`).
-  3. Select the bump strategy:
-     - `prerelease`: increments existing pre-release index (e.g. `1.3.1-beta.0` -> `1.3.1-beta.1`).
-     - `prepatch` / `preminor` / `premajor`: steps the base SemVer version (e.g. `1.3.0` -> `1.4.0-beta.0`).
-     - `canary-sha`: generates an ephemeral commit-hash version (e.g. `1.3.0-beta.a1b2c3d`).
-  4. (Optional) Enable `dry_run` to verify packaging without publishing to npm.
-- **Branch-based via Release Please (Alternative for long staging branches):**
-  Maintain a dedicated pre-release branch (e.g., `next` or `beta`). Configure Release Please to listen to the branch and manage pre-release SemVer bumps. When merged to `next`, CI publishes to npm using `--tag beta` / `--tag next`. When stabilized, merge `next` into `main` to trigger the standard `latest` release.
+Trigger the **Publish Prerelease** workflow (`.github/workflows/prerelease.yml`) with `workflow_dispatch`:
+1. Select the branch to publish from.
+2. Choose the dist-tag (`beta`, `alpha`, `next`, `canary`, or `rc`).
+3. Choose the bump strategy:
+   - `prerelease`: increments the existing pre-release number (e.g. `1.3.1-beta.0` -> `1.3.1-beta.1`).
+   - `prepatch` / `preminor` / `premajor`: bumps the corresponding base SemVer component and starts at pre-release `0` (e.g. `preminor` on `1.3.1` -> `1.4.0-beta.0`).
+   - `canary-sha`: bumps the patch version and builds an ephemeral version with a `sha-<short-sha>` identifier (e.g. `1.3.1` -> `1.3.2-beta.sha-a1b2c3d`). The `sha-` prefix stops all-numeric short SHAs from being treated as numbers and losing leading zeroes.
+4. Optionally enable `dry_run` to verify the package tarball without publishing.
 
+Stable releases continue to use the trunk-based Release Please flow on `main` described above.
 
