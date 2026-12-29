@@ -1,11 +1,12 @@
 import { writeFileSync } from "node:fs";
 import { color, warnDiagnostic } from "./color.js";
+import { buildOverrideRows, formatOverridesMarkdown } from "./format.js";
 import { askForExplanation } from "./prompt.js";
 import { refreshReason } from "./refresh.js";
 import { formatSelector, getOverrideTarget, selectorKey } from "./selectors.js";
 import { printOverrideTable } from "./table.js";
 
-export async function runEnforce(context, isReenter) {
+export async function runEnforce(context, isReenter, { format = "text" } = {}) {
   const {
     selectors,
     reasonsBySelector,
@@ -20,22 +21,28 @@ export async function runEnforce(context, isReenter) {
     reasonStoreFilename,
   } = context;
 
-  printOverrideTable(
-    selectors
-      .map((selector) => {
-        const key = selectorKey(selector);
-        return {
-          selector,
-          reason: reasonsBySelector.get(key),
-          workspacesText: workspacesBySelector.get(key),
-        };
-      })
-      .filter(
-        ({ reason }) => typeof reason === "string" && reason.trim() !== "",
-      ),
-    workspaceRoot,
-    manifest,
-  );
+  const documentedEntries = selectors
+    .map((selector) => {
+      const key = selectorKey(selector);
+      return {
+        selector,
+        reason: reasonsBySelector.get(key),
+        workspacesText: workspacesBySelector.get(key),
+      };
+    })
+    .filter(({ reason }) => typeof reason === "string" && reason.trim() !== "");
+
+  if (format !== "text") {
+    const rows = buildOverrideRows(documentedEntries, workspaceRoot, manifest);
+    console.log(
+      format === "json"
+        ? JSON.stringify({ overrides: rows }, null, 2)
+        : formatOverridesMarkdown(rows),
+    );
+    return;
+  }
+
+  printOverrideTable(documentedEntries, workspaceRoot, manifest);
 
   for (const selector of selectors) {
     const key = selectorKey(selector);
