@@ -14,6 +14,7 @@ export async function runEnforce(context, isReenter) {
     manifest,
     promptInterface,
     promptTimeoutSeconds,
+    promptQuestion,
     reasonDocument,
     reasonStorePath,
     reasonStoreFilename,
@@ -54,6 +55,7 @@ export async function runEnforce(context, isReenter) {
     const explanation = await askForExplanation({
       promptInterface,
       promptTimeoutSeconds,
+      promptQuestion,
       reasonDocument,
       displaySelector,
     });

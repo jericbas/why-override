@@ -176,7 +176,7 @@ function isValidReasonRecord(record) {
   return true;
 }
 function getPromptTimeoutSeconds(manifest) {
-  const defaultTimeout = 10;
+  const defaultTimeout = 20;
   const envTimeout = process.env.OVERRIDE_TIMEOUT;
   const projectTimeout = manifest.config?.["why-override"]?.timeout;
   const configured = envTimeout !== undefined ? envTimeout : projectTimeout;
@@ -676,9 +676,20 @@ async function promptWithCountdown({
   }
   return response;
 }
+var DEFAULT_PROMPT_QUESTION = "Why do you need to override this?";
+function getPromptQuestion(manifest) {
+  const envQuestion = process.env.OVERRIDE_QUESTION;
+  const projectQuestion = manifest?.config?.["why-override"]?.question;
+  const configured = envQuestion !== undefined ? envQuestion : projectQuestion;
+  if (typeof configured === "string" && configured.trim().length > 0) {
+    return configured.trim();
+  }
+  return DEFAULT_PROMPT_QUESTION;
+}
 async function askForExplanation({
   promptInterface,
   promptTimeoutSeconds,
+  promptQuestion = DEFAULT_PROMPT_QUESTION,
   reasonDocument,
   displaySelector
 }) {
@@ -693,7 +704,8 @@ async function askForExplanation({
     });
     console.log(color.dim(`Type a reason, or enter 1-${existingReasons.length} to select an existing one.`));
   }
-  const formatQuestion = (secondsLeft) => `${color.cyan("Why do you need to override this?")} ${color.yellow(color.bold(displaySelector))} ${color.dim(`(auto-skips in ${secondsLeft}s)`)}`;
+  const question = typeof promptQuestion === "string" && promptQuestion.trim().length > 0 ? promptQuestion.trim() : DEFAULT_PROMPT_QUESTION;
+  const formatQuestion = (secondsLeft) => `${color.cyan(question)} ${color.yellow(color.bold(displaySelector))} ${color.dim(`(auto-skips in ${secondsLeft}s)`)}`;
   const timeoutMessage = `Timed out after ${promptTimeoutSeconds} seconds; skipping ${displaySelector}.`;
   const response = await promptWithCountdown({
     promptInterface,
@@ -874,6 +886,7 @@ async function refreshReason(context, selector) {
   const explanation = await askForExplanation({
     promptInterface,
     promptTimeoutSeconds: context.promptTimeoutSeconds,
+    promptQuestion: context.promptQuestion,
     reasonDocument,
     displaySelector
   });
@@ -917,6 +930,7 @@ async function refreshInteractive(context) {
   const explanation = await askForExplanation({
     promptInterface,
     promptTimeoutSeconds,
+    promptQuestion: context.promptQuestion,
     reasonDocument,
     displaySelector
   });
@@ -1031,6 +1045,7 @@ async function runEnforce(context, isReenter) {
     manifest,
     promptInterface,
     promptTimeoutSeconds,
+    promptQuestion,
     reasonDocument,
     reasonStorePath,
     reasonStoreFilename
@@ -1059,6 +1074,7 @@ async function runEnforce(context, isReenter) {
     const explanation = await askForExplanation({
       promptInterface,
       promptTimeoutSeconds,
+      promptQuestion,
       reasonDocument,
       displaySelector
     });
@@ -1197,6 +1213,7 @@ var reasonStoreFilename = basename(reasonStorePath);
 var storeData = loadReasonStore(reasonStorePath, reasonStoreFilename);
 var { reasonDocument, reasonStoreMissing, reasonStoreWritable } = storeData;
 var promptTimeoutSeconds = getPromptTimeoutSeconds(manifest);
+var promptQuestion = getPromptQuestion(manifest);
 var promptInterface = process.stdin.isTTY ? createInterface({ input: process.stdin, output: process.stdout }) : undefined;
 var selectors = collectAllManifestSelectors(manifest);
 var isCheck = process.argv[2] === "check" || process.argv.includes("--check") || process.argv.includes("--ci");
@@ -1218,6 +1235,7 @@ var context = {
   reasonStoreMissing,
   reasonStoreWritable,
   promptTimeoutSeconds,
+  promptQuestion,
   promptInterface,
   selectors,
   reasonsBySelector,
@@ -1275,6 +1293,7 @@ try {
         const explanation = await askForExplanation({
           promptInterface,
           promptTimeoutSeconds,
+          promptQuestion,
           reasonDocument,
           displaySelector
         });

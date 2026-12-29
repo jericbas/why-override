@@ -111,9 +111,23 @@ export async function promptWithCountdown({
   return response;
 }
 
+export const DEFAULT_PROMPT_QUESTION = "Why do you need to override this?";
+
+export function getPromptQuestion(manifest) {
+  const envQuestion = process.env.OVERRIDE_QUESTION;
+  const projectQuestion = manifest?.config?.["why-override"]?.question;
+  const configured = envQuestion !== undefined ? envQuestion : projectQuestion;
+
+  if (typeof configured === "string" && configured.trim().length > 0) {
+    return configured.trim();
+  }
+  return DEFAULT_PROMPT_QUESTION;
+}
+
 export async function askForExplanation({
   promptInterface,
   promptTimeoutSeconds,
+  promptQuestion = DEFAULT_PROMPT_QUESTION,
   reasonDocument,
   displaySelector,
 }) {
@@ -134,8 +148,12 @@ export async function askForExplanation({
     );
   }
 
+  const question =
+    typeof promptQuestion === "string" && promptQuestion.trim().length > 0
+      ? promptQuestion.trim()
+      : DEFAULT_PROMPT_QUESTION;
   const formatQuestion = (secondsLeft) =>
-    `${color.cyan("Why do you need to override this?")} ${color.yellow(color.bold(displaySelector))} ${color.dim(`(auto-skips in ${secondsLeft}s)`)}`;
+    `${color.cyan(question)} ${color.yellow(color.bold(displaySelector))} ${color.dim(`(auto-skips in ${secondsLeft}s)`)}`;
   const timeoutMessage = `Timed out after ${promptTimeoutSeconds} seconds; skipping ${displaySelector}.`;
 
   const response = await promptWithCountdown({
