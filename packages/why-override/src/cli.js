@@ -10,6 +10,7 @@ import { runEnforce } from "./enforce.js";
 import { askForExplanation, getPromptQuestion } from "./prompt.js";
 import { runPrune } from "./prune.js";
 import {
+  ensureReasonStoreWritable,
   refreshInteractive,
   refreshReason,
   updateSelectorReason,
@@ -92,6 +93,11 @@ Usage:
 try {
   if (process.argv.includes("--help") || process.argv.includes("-h")) {
     printHelp();
+  } else if (
+    process.argv[2] === "refresh" &&
+    !ensureReasonStoreWritable(context)
+  ) {
+    process.exitCode = 1;
   } else if (isCheck) {
     runCheck(context);
   } else if (isPrune) {

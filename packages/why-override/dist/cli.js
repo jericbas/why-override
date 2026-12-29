@@ -147,6 +147,97 @@ function getOverrideTarget(manifest, selector) {
 
 // packages/why-override/src/store.js
 import { readFileSync as readFileSync2 } from "node:fs";
+
+// packages/why-override/src/jsonc.js
+function stripJsonc(text) {
+  let uncommented = "";
+  let inString = false;
+  let escaped = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+  for (let i = 0;i < text.length; i++) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (inLineComment) {
+      if (ch === `
+`) {
+        inLineComment = false;
+        uncommented += ch;
+      }
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === "*" && next === "/") {
+        inBlockComment = false;
+        i++;
+      }
+      continue;
+    }
+    if (inString) {
+      uncommented += ch;
+      if (escaped)
+        escaped = false;
+      else if (ch === "\\")
+        escaped = true;
+      else if (ch === '"')
+        inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      uncommented += ch;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      inBlockComment = true;
+      i++;
+      continue;
+    }
+    uncommented += ch;
+  }
+  let cleaned = "";
+  inString = false;
+  escaped = false;
+  for (let i = 0;i < uncommented.length; i++) {
+    const ch = uncommented[i];
+    if (inString) {
+      cleaned += ch;
+      if (escaped)
+        escaped = false;
+      else if (ch === "\\")
+        escaped = true;
+      else if (ch === '"')
+        inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      cleaned += ch;
+      continue;
+    }
+    if (ch === ",") {
+      let lookahead = i + 1;
+      while (lookahead < uncommented.length && /\s/.test(uncommented[lookahead])) {
+        lookahead++;
+      }
+      if (uncommented[lookahead] === "}" || uncommented[lookahead] === "]") {
+        continue;
+      }
+    }
+    cleaned += ch;
+  }
+  return cleaned;
+}
+function parseJsonc(text) {
+  return JSON.parse(stripJsonc(text));
+}
+
+// packages/why-override/src/store.js
 function getRecordSelector(record) {
   if (record === null || typeof record !== "object" || Array.isArray(record)) {
     return;
@@ -224,8 +315,9 @@ function loadReasonStore(reasonStorePath, reasonStoreFilename) {
     reasonText = `${JSON.stringify(reasonDocument, null, 2)}
 `;
   } else {
+    const isJsonc = String(reasonStoreFilename ?? reasonStorePath).endsWith(".jsonc");
     try {
-      reasonDocument = JSON.parse(reasonText);
+      reasonDocument = isJsonc ? parseJsonc(reasonText) : JSON.parse(reasonText);
     } catch {
       reasonDocument = undefined;
     }
@@ -824,6 +916,13 @@ async function askForPackageSelection({
 }
 
 // packages/why-override/src/refresh.js
+function ensureReasonStoreWritable(context) {
+  if (context.reasonStoreWritable !== false)
+    return true;
+  warnDiagnostic(`cannot save reasons because ${context.reasonStoreFilename} is malformed; leaving it unchanged.`);
+  process.exitCode = 1;
+  return false;
+}
 function updateSelectorReason(context, selector, explanation) {
   const { manifest, reasonDocument, reasonsBySelector, reasonStorePath } = context;
   const key = selectorKey(selector);
@@ -869,6 +968,8 @@ function updateSelectorReason(context, selector, explanation) {
   return true;
 }
 async function refreshReason(context, selector) {
+  if (!ensureReasonStoreWritable(context))
+    return;
   const { reasonDocument, promptInterface, reasonStorePath } = context;
   const key = selectorKey(selector);
   const recordIndex = reasonDocument.reasons.findLastIndex((record) => isValidReasonRecord(record) && selectorKey(getRecordSelector(record)) === key);
@@ -899,6 +1000,8 @@ async function refreshReason(context, selector) {
   }
 }
 async function refreshInteractive(context) {
+  if (!ensureReasonStoreWritable(context))
+    return;
   const {
     promptInterface,
     selectors,
@@ -1257,6 +1360,8 @@ Usage:
 try {
   if (process.argv.includes("--help") || process.argv.includes("-h")) {
     printHelp();
+  } else if (process.argv[2] === "refresh" && !ensureReasonStoreWritable(context)) {
+    process.exitCode = 1;
   } else if (isCheck) {
     runCheck(context);
   } else if (isPrune) {
