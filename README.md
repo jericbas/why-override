@@ -10,8 +10,6 @@
 
 [![Release Please](https://github.com/jericbas/why-override/actions/workflows/release-please.yml/badge.svg)](https://github.com/jericbas/why-override/actions/workflows/release-please.yml)
 
-
-
 `why-override` is a lightweight, zero-dependency CLI that displays and maintains explanations for npm override selectors. Override declarations stay in your project's root `package.json`; explanations live in a tracked root `.override-reasons.json` file (with backwards-compatible fallback to `override-reasons.json`).
 
 ## Install
@@ -74,6 +72,22 @@ The selector path is stored in `.override-reasons.json` as `["packageA", "packag
 ```
 
 Similarly, `parent > .` is stored as `["parent", "."]`. In the status table, nested selectors are formatted with arrows (e.g. `"packageA" > "packageB"`). Replacement targets such as npm aliases, Git references, and local paths are not part of selector identity.
+
+Records may also include two optional fields:
+
+- `target`: a snapshot of the override value (for example `"7.0.0"`) when the reason was written. The CLI fills it in automatically when it saves a new reason and updates it on `refresh`. If the root override later changes, installs warn that the reason should be reviewed. Records without `target` are still valid and are not checked.
+- `workspaces`: a hand-maintained list of the workspaces that need the override, for example `["apps/web", "apps/api"]`. It is shown next to the reason for context only; the CLI does not check it against your dependency tree.
+
+```json
+{
+  "selector": ["is-number"],
+  "reason": "Keep the transitive dependency on a known compatible release.",
+  "target": "7.0.0",
+  "workspaces": ["apps/web"],
+  "createdAt": "2026-10-15T00:00:00.000Z",
+  "updatedAt": "2026-10-15T00:00:00.000Z"
+}
+```
 
 Add the CLI to the root project's `preinstall` script:
 
@@ -188,7 +202,7 @@ npx why-override refresh '["parent", "."]'
 npx why-override refresh '[["packageA"], ["packageB"]]'
 ```
 
-A changed explanation preserves `createdAt` and updates `updatedAt`; submitting the same explanation leaves timestamps unchanged.
+A changed explanation preserves `createdAt` and updates `updatedAt`; submitting the same explanation leaves timestamps unchanged, unless the override target changed since the reason was written, in which case `target` and `updatedAt` are updated to mark it reviewed.
 
 ### CI / Pull Request Gates (Strict Check)
 
@@ -310,7 +324,7 @@ Reason records may also include optional governance metadata fields:
 - `ticket`: non-empty issue or ticket reference string (for example `"JIRA-123"`).
 - `cve`: non-empty CVE identifier string (for example `"CVE-2026-0001"`).
 
-Malformed records and records whose selectors are no longer present in root overrides also produce warnings. These conditions do not block installation or automatically rewrite or remove the reason file. Stale records must be cleaned up deliberately.
+Reasons whose recorded `target` no longer matches the root override also receive a review advisory. Malformed records and records whose selectors are no longer present in root overrides also produce warnings. These conditions do not block installation or automatically rewrite or remove the reason file. Stale records must be cleaned up deliberately.
 
 ## Coverage
 

@@ -24,7 +24,7 @@
     },
     "packages/why-override": {
       "name": "why-override",
-      "version": "1.1.0",
+      "version": "1.3.1",
       "bin": {
         "why-override": "./dist/cli.js",
       },
@@ -78,5 +78,7 @@
     "supports-color": ["supports-color@1.3.1", "", { "bin": { "supports-color": "cli.js" } }, "sha512-OHbMkscHFRcNWEcW80fYhCrzAjheSIBwJChpFaBqA6zEz53nxumqi6ukciRb/UA0/v2nDNMk28ce/uBbYRDsng=="],
 
     "why-override": ["why-override@workspace:packages/why-override"],
+
+    "@why-override/demo/why-override": ["why-override@file:packages/why-override", { "bin": { "why-override": "./dist/cli.js" } }],
   }
 }
