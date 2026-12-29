@@ -1,9 +1,18 @@
 import { writeFileSync } from "node:fs";
-import { color } from "./color.js";
+import { color, warnDiagnostic } from "./color.js";
 import { askForExplanation } from "./prompt.js";
 import { askForPackageSelection } from "./selection.js";
 import { formatSelector, getOverrideTarget, selectorKey } from "./selectors.js";
 import { getRecordSelector, isValidReasonRecord } from "./store.js";
+
+export function ensureReasonStoreWritable(context) {
+  if (context.reasonStoreWritable !== false) return true;
+  warnDiagnostic(
+    `cannot save reasons because ${context.reasonStoreFilename} is malformed; leaving it unchanged.`,
+  );
+  process.exitCode = 1;
+  return false;
+}
 
 export function updateSelectorReason(context, selector, explanation) {
   const { manifest, reasonDocument, reasonsBySelector, reasonStorePath } =
@@ -58,6 +67,7 @@ export function updateSelectorReason(context, selector, explanation) {
 }
 
 export async function refreshReason(context, selector) {
+  if (!ensureReasonStoreWritable(context)) return;
   const { reasonDocument, promptInterface, reasonStorePath } = context;
   const key = selectorKey(selector);
   const recordIndex = reasonDocument.reasons.findLastIndex(
@@ -95,6 +105,7 @@ export async function refreshReason(context, selector) {
 }
 
 export async function refreshInteractive(context) {
+  if (!ensureReasonStoreWritable(context)) return;
   const {
     promptInterface,
     selectors,

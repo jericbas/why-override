@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { warnDiagnostic } from "./color.js";
+import { parseJsonc } from "./jsonc.js";
 import { formatSelector, getOverrideTarget, selectorKey } from "./selectors.js";
 
 export function getRecordSelector(record) {
@@ -123,8 +124,13 @@ export function loadReasonStore(reasonStorePath, reasonStoreFilename) {
     reasonDocument = { version: 1, reasons: [] };
     reasonText = `${JSON.stringify(reasonDocument, null, 2)}\n`;
   } else {
+    const isJsonc = String(reasonStoreFilename ?? reasonStorePath).endsWith(
+      ".jsonc",
+    );
     try {
-      reasonDocument = JSON.parse(reasonText);
+      reasonDocument = isJsonc
+        ? parseJsonc(reasonText)
+        : JSON.parse(reasonText);
     } catch {
       reasonDocument = undefined;
     }
