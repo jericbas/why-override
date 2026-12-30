@@ -269,8 +269,25 @@ function formatDoctorReport(report, format) {
 }
 
 // packages/why-override/src/metadata.js
-function isValidRecordMetadata(record, isUtcTimestamp) {
-  if (record.expiresAt !== undefined && !isUtcTimestamp(record.expiresAt)) {
+function isValidIsoExpiry(value) {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const isoPattern = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z)?$/;
+  if (!isoPattern.test(value)) {
+    return false;
+  }
+  const parsedMs = Date.parse(value);
+  if (Number.isNaN(parsedMs)) {
+    return false;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return new Date(parsedMs).toISOString().slice(0, 10) === value;
+  }
+  return true;
+}
+function isValidRecordMetadata(record) {
+  if (record.expiresAt !== undefined && !isValidIsoExpiry(record.expiresAt)) {
     return false;
   }
   if (record.ticket !== undefined && (typeof record.ticket !== "string" || record.ticket.trim() === "")) {
@@ -285,7 +302,8 @@ function isExpiredRecord(record, nowMs = Date.now()) {
   if (typeof record?.expiresAt !== "string") {
     return false;
   }
-  const expiryMs = Date.parse(record.expiresAt);
+  const value = record.expiresAt;
+  const expiryMs = /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(`${value}T23:59:59.999Z`) : Date.parse(value);
   return Number.isFinite(expiryMs) && expiryMs <= nowMs;
 }
 
@@ -408,7 +426,7 @@ function isValidReasonRecord(record) {
   if (record.workspaces !== undefined && (!Array.isArray(record.workspaces) || record.workspaces.length === 0 || record.workspaces.some((w) => typeof w !== "string" || w.length === 0))) {
     return false;
   }
-  return isValidRecordMetadata(record, isUtcTimestamp);
+  return isValidRecordMetadata(record);
 }
 function getPromptTimeoutSeconds(manifest) {
   const defaultTimeout = 20;

@@ -54,7 +54,7 @@ export function isValidReasonRecord(record) {
   ) {
     return false;
   }
-  return isValidRecordMetadata(record, isUtcTimestamp);
+  return isValidRecordMetadata(record);
 }
 
 export function getPromptTimeoutSeconds(manifest) {

@@ -48,11 +48,24 @@ test("isValidReasonRecord validates optional expiresAt, ticket, and cve fields",
   expect(
     isValidReasonRecord({
       ...base,
-      expiresAt: "2027-01-01T00:00:00.000Z",
+      expiresAt: "2027-01-01",
       ticket: "JIRA-123",
       cve: "CVE-2026-0001",
     }),
   ).toBe(true);
+  expect(
+    isValidReasonRecord({
+      ...base,
+      expiresAt: "2027-01-01T00:00:00Z",
+    }),
+  ).toBe(true);
+  expect(
+    isValidReasonRecord({
+      ...base,
+      expiresAt: "2027-01-01T00:00:00.000Z",
+    }),
+  ).toBe(true);
+  expect(isValidReasonRecord({ ...base, expiresAt: "2026-02-30" })).toBe(false);
   expect(isValidReasonRecord({ ...base, expiresAt: "not-a-date" })).toBe(false);
   expect(isValidReasonRecord({ ...base, ticket: "   " })).toBe(false);
   expect(isValidReasonRecord({ ...base, cve: 123 })).toBe(false);
@@ -143,6 +156,11 @@ test("doctor supports --json, --markdown, and --check", async () => {
     expect(mdRes.exitCode).toBe(0);
     expect(mdRes.stdout).toContain("### why-override doctor");
     expect(mdRes.stdout).toContain("| Package | Target | Reason | Status |");
+
+    const flagRes = await runCli(dir, ["--doctor", "--check", "--json"]);
+    expect(flagRes.exitCode).toBe(1);
+    const flagParsed = JSON.parse(flagRes.stdout);
+    expect(flagParsed.overrides[0].status).toBe("Safe to Remove");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -158,6 +176,7 @@ test("init configures preinstall idempotently and initializes reason store", asy
 
     const first = await runCli(dir, ["init"]);
     expect(first.exitCode).toBe(0);
+    expect(first.stderr).not.toContain("is missing");
     const pkg = JSON.parse(await readFile(join(dir, "package.json"), "utf8"));
     expect(pkg.scripts.preinstall).toBe("echo hi && why-override");
     const store = JSON.parse(
