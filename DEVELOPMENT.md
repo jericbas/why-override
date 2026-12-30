@@ -41,7 +41,7 @@ bun run format
 bun run demo
 ```
 
-- `build` bundles the CLI for Node into `packages/why-override/dist/cli.js`.
+- `build` bundles the CLI for Node into `packages/why-override/dist/cli.js`, builds the dual ESM/CJS library entry points (`dist/index.js`, `dist/index.cjs`), and copies TypeScript declarations (`dist/index.d.ts`, `dist/index.d.cts`).
 - `test` runs the complete integration suite. The test timeout is set to 20 seconds because some tests intentionally exercise the 10-second prompt fallback.
 - `lint` checks authored source, tests, manifests, and configuration with Biome.
 - `format` formats those authored files.
