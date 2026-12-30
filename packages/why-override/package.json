@@ -47,7 +47,6 @@
     "why-override": "./dist/cli.js"
   },
   "files": [
-    "dist",
-    "src"
+    "dist"
   ]
 }

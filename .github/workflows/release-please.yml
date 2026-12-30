@@ -38,12 +38,15 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         if: ${{ steps.release.outputs['packages/why-override--release_created'] || inputs.force_publish }}
         with:
-          bun-version: 1.4.2
+          bun-version: 1.5.0
 
       - run: bun install
         if: ${{ steps.release.outputs['packages/why-override--release_created'] || inputs.force_publish }}
 
       - run: bun run build
+        if: ${{ steps.release.outputs['packages/why-override--release_created'] || inputs.force_publish }}
+
+      - run: bun run lint && bun test --timeout=20000
         if: ${{ steps.release.outputs['packages/why-override--release_created'] || inputs.force_publish }}
 
       - name: Publish to npm with retry
