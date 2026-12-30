@@ -15,5 +15,10 @@ export const color = {
 };
 
 export function warnDiagnostic(message) {
-  console.warn(`\u001b[33;1m[why-override] Warning: ${message}\u001b[0m`);
+  const text = `[why-override] Warning: ${message}`;
+  const useWarnColor =
+    Boolean(process.stderr.isTTY) &&
+    !process.env.NO_COLOR &&
+    process.env.TERM !== "dumb";
+  console.warn(useWarnColor ? `\u001b[33;1m${text}\u001b[0m` : text);
 }

@@ -108,28 +108,34 @@ export function formatInstalledAt(date) {
   return `${stamp} (${relative})`;
 }
 
-function lookupTargetInObject(obj, selector) {
-  if (obj === null || typeof obj !== "object") {
+function findTargetInObject(obj, selector, index) {
+  if (
+    index >= selector.length ||
+    obj === null ||
+    typeof obj !== "object" ||
+    Array.isArray(obj)
+  ) {
     return undefined;
   }
-  let current = obj;
-  let found = true;
-  for (const segment of selector) {
-    if (current !== null && typeof current === "object" && segment in current) {
-      current = current[segment];
-    } else {
-      found = false;
-      break;
+  let key = "";
+  for (let end = index + 1; end <= selector.length; end++) {
+    key = end === index + 1 ? selector[index] : `${key}/${selector[end - 1]}`;
+    if (!Object.hasOwn(obj, key)) continue;
+    const value = obj[key];
+    if (end === selector.length) {
+      if (typeof value === "string") return value;
+      continue;
+    }
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+      const nested = findTargetInObject(value, selector, end);
+      if (nested !== undefined) return nested;
     }
   }
-  if (found && typeof current === "string") {
-    return current;
-  }
-  const joinedKey = selector.join("/");
-  if (typeof obj[joinedKey] === "string") {
-    return obj[joinedKey];
-  }
   return undefined;
+}
+
+function lookupTargetInObject(obj, selector) {
+  return findTargetInObject(obj, selector, 0);
 }
 
 export function getOverrideTarget(manifest, selector) {
