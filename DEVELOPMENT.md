@@ -113,3 +113,33 @@ Automated releases and npm publishing are handled by [Google's Release Please](h
 
 If an emergency manual publish is required, use GitHub Actions' `workflow_dispatch` on the `Release Please` workflow with `force_publish: true`.
 
+### Pre-releases
+
+Pre-releases (`alpha`, `beta`, `rc`, `next`, `canary`) let testers try upcoming changes without affecting production `latest` users.
+
+#### 1. Dist-tag requirement
+
+npm assigns the `latest` dist-tag by default. **Pre-releases must always be published with a custom tag** (such as `--tag beta` or `--tag next`):
+```sh
+npm publish --workspace=packages/why-override --access public --tag beta
+```
+This ensures standard installations (`npm install why-override` or `npx why-override`) continue to pull stable versions, while testers opt-in with:
+```sh
+npm install why-override@beta
+# or
+npx why-override@next
+```
+
+#### 2. On-demand pre-releases via GitHub Actions
+
+Trigger the **Publish Prerelease** workflow (`.github/workflows/prerelease.yml`) with `workflow_dispatch`:
+1. Select the branch to publish from.
+2. Choose the dist-tag (`beta`, `alpha`, `next`, `canary`, or `rc`).
+3. Choose the bump strategy:
+   - `prerelease`: increments the existing pre-release number (e.g. `1.3.1-beta.0` -> `1.3.1-beta.1`).
+   - `prepatch` / `preminor` / `premajor`: bumps the corresponding base SemVer component and starts at pre-release `0` (e.g. `preminor` on `1.3.1` -> `1.4.0-beta.0`).
+   - `canary-sha`: bumps the patch version and builds an ephemeral version with a `sha-<short-sha>` identifier (e.g. `1.3.1` -> `1.3.2-beta.sha-a1b2c3d`). The `sha-` prefix stops all-numeric short SHAs from being treated as numbers and losing leading zeroes.
+4. Optionally enable `dry_run` to verify the package tarball without publishing.
+
+Stable releases continue to use the trunk-based Release Please flow on `main` described above.
+
