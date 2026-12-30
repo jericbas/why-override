@@ -73,7 +73,9 @@ export function runDoctor(context) {
     const displaySelector = formatSelector(selector);
     const reason = reasonsBySelector.get(key);
     const currentTarget = getOverrideTarget(manifest, selector);
-    const pkgName = packageNameFromSegment(selector.at(-1) ?? "");
+    const normalizedSelector = selector.filter((segment) => segment !== ".");
+    const pkgName = packageNameFromSegment(normalizedSelector.at(-1) ?? "");
+    const parentSegments = normalizedSelector.slice(0, -1);
 
     console.log(`\n${color.bold(displaySelector)}`);
     if (currentTarget) {
@@ -85,11 +87,22 @@ export function runDoctor(context) {
       console.log(`  Reason: ${color.red("UNDOCUMENTED")}`);
     }
 
-    const lockfileDeps = findDependentsInLockfile(workspaceRoot, pkgName);
+    if (!pkgName) {
+      console.log(
+        `  Status: ${color.cyan("Unknown")} (selector does not identify a package)`,
+      );
+      continue;
+    }
+
+    const lockfileDeps = findDependentsInLockfile(
+      workspaceRoot,
+      pkgName,
+      parentSegments,
+    );
     const dependents =
       lockfileDeps !== null
         ? lockfileDeps
-        : findDependentsInNodeModules(workspaceRoot, pkgName);
+        : findDependentsInNodeModules(workspaceRoot, pkgName, parentSegments);
 
     if (dependents.length === 0) {
       console.log(

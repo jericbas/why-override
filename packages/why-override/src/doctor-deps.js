@@ -1,171 +1,103 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
+import { findDependentsInLockfile } from "./doctor-lockfiles.js";
+import { matchesParent, normalizeParentNames } from "./doctor-scope.js";
+import { isSatisfied } from "./doctor-semver.js";
 
-function parseSemver(v) {
-  const match = String(v).match(/(\d+)\.(\d+)\.(\d+)/);
-  if (!match) return null;
-  return {
-    major: Number(match[1]),
-    minor: Number(match[2]),
-    patch: Number(match[3]),
-  };
-}
+export { findDependentsInLockfile, isSatisfied };
 
-function compareVersions(a, b) {
-  if (a.major !== b.major) return a.major - b.major;
-  if (a.minor !== b.minor) return a.minor - b.minor;
-  return a.patch - b.patch;
-}
-
-export function isSatisfied(requestedSpec, targetVersion) {
-  const targetParsed = parseSemver(targetVersion);
-  if (!targetParsed) return false;
-
-  const trimmed = String(requestedSpec).trim();
-  if (
-    trimmed === targetVersion ||
-    trimmed === `^${targetVersion}` ||
-    trimmed === `~${targetVersion}`
-  ) {
-    return true;
-  }
-
-  const gteMatch = trimmed.match(/^>=?\s*(\d+\.\d+\.\d+)/);
-  if (gteMatch) {
-    const minParsed = parseSemver(gteMatch[1]);
-    if (minParsed && compareVersions(targetParsed, minParsed) >= 0) {
-      return true;
-    }
-  }
-
-  const specMatch = trimmed.match(/^[\^~]?\s*(\d+)\.(\d+)\.(\d+)/);
-  if (specMatch) {
-    const specParsed = {
-      major: Number(specMatch[1]),
-      minor: Number(specMatch[2]),
-      patch: Number(specMatch[3]),
-    };
-    if (trimmed.startsWith("^")) {
-      if (specParsed.major > 0 && targetParsed.major === specParsed.major) {
-        return compareVersions(targetParsed, specParsed) >= 0;
-      }
-      return false;
-    }
-    if (trimmed.startsWith("~")) {
-      if (
-        targetParsed.major === specParsed.major &&
-        targetParsed.minor === specParsed.minor
-      ) {
-        return compareVersions(targetParsed, specParsed) >= 0;
-      }
-      return false;
-    }
-  }
-
-  return false;
-}
-
-export function findDependentsInLockfile(workspaceRoot, targetPackageName) {
-  const lockfilePath = resolve(workspaceRoot, "package-lock.json");
-  if (!existsSync(lockfilePath)) return null;
-
-  try {
-    const lockfile = JSON.parse(readFileSync(lockfilePath, "utf8"));
-    const dependents = [];
-
-    if (lockfile.packages && typeof lockfile.packages === "object") {
-      for (const [pkgPath, pkgInfo] of Object.entries(lockfile.packages)) {
-        if (!pkgPath || pkgPath === "") continue;
-        const deps = {
-          ...pkgInfo.dependencies,
-          ...pkgInfo.peerDependencies,
-        };
-        if (deps[targetPackageName]) {
-          const spec = deps[targetPackageName];
-          const name = pkgInfo.name ?? pkgPath.replace(/^.*node_modules\//, "");
-          dependents.push({ name, path: pkgPath, spec });
-        }
-      }
-      return dependents;
-    }
-
-    if (lockfile.dependencies) {
-      const scanV1Deps = (depsObj, parentName = "") => {
-        for (const [name, info] of Object.entries(depsObj ?? {})) {
-          if (info.requires?.[targetPackageName]) {
-            dependents.push({
-              name: parentName || name,
-              path: `node_modules/${name}`,
-              spec: info.requires[targetPackageName],
-            });
-          }
-          if (info.dependencies) {
-            scanV1Deps(info.dependencies, name);
-          }
-        }
-      };
-      scanV1Deps(lockfile.dependencies);
-      return dependents;
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-export function findDependentsInNodeModules(workspaceRoot, targetPackageName) {
+export function findDependentsInNodeModules(
+  workspaceRoot,
+  targetPackageName,
+  parentSegments = [],
+) {
   const nodeModulesDir = resolve(workspaceRoot, "node_modules");
   if (!existsSync(nodeModulesDir)) return [];
 
+  const parentNames = normalizeParentNames(parentSegments);
   const dependents = [];
-  const checkPkg = (pkgDir, pkgName) => {
+  const visited = new Set();
+
+  const scan = (dir, chain) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      if (entry.name === ".pnpm") {
+        const pnpmDir = resolve(dir, ".pnpm");
+        try {
+          for (const pnpmEntry of readdirSync(pnpmDir, {
+            withFileTypes: true,
+          })) {
+            if (pnpmEntry.isDirectory()) {
+              scan(resolve(pnpmDir, pnpmEntry.name, "node_modules"), chain);
+            }
+          }
+        } catch {}
+        continue;
+      }
+      if (entry.name.startsWith(".")) continue;
+      if (entry.name.startsWith("@")) {
+        const scopedDir = resolve(dir, entry.name);
+        try {
+          for (const scopedEntry of readdirSync(scopedDir, {
+            withFileTypes: true,
+          })) {
+            if (scopedEntry.isDirectory() || scopedEntry.isSymbolicLink()) {
+              checkPkg(
+                resolve(scopedDir, scopedEntry.name),
+                `${entry.name}/${scopedEntry.name}`,
+                chain,
+              );
+            }
+          }
+        } catch {}
+        continue;
+      }
+      checkPkg(resolve(dir, entry.name), entry.name, chain);
+    }
+  };
+
+  const checkPkg = (pkgDir, pkgName, chain) => {
+    let realDir = pkgDir;
+    try {
+      realDir = realpathSync(pkgDir);
+    } catch {}
+    const visitKey = `${realDir}\0${chain.join("/")}`;
+    if (visited.has(visitKey)) return;
+    visited.add(visitKey);
+
     try {
       const manifestPath = resolve(pkgDir, "package.json");
       if (existsSync(manifestPath)) {
-        const pkgManifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+        const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
         const deps = {
-          ...pkgManifest.dependencies,
-          ...pkgManifest.peerDependencies,
+          ...manifest.dependencies,
+          ...manifest.peerDependencies,
         };
-        if (deps[targetPackageName]) {
-          dependents.push({
-            name: pkgName,
-            path: `node_modules/${pkgName}`,
-            spec: deps[targetPackageName],
-          });
+        const spec = deps[targetPackageName];
+        const fullChain = [...chain, pkgName];
+        const pkgPath = `node_modules/${fullChain.join("/node_modules/")}`;
+        if (
+          pkgName !== targetPackageName &&
+          typeof spec === "string" &&
+          matchesParent(pkgName, pkgPath, parentNames)
+        ) {
+          dependents.push({ name: pkgName, path: pkgPath, spec });
         }
       }
     } catch {}
+
+    const nestedDir = resolve(pkgDir, "node_modules");
+    if (existsSync(nestedDir)) {
+      scan(nestedDir, [...chain, pkgName]);
+    }
   };
 
-  try {
-    const entries = readdirSync(nodeModulesDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.isDirectory()) {
-        if (entry.name.startsWith("@")) {
-          const scopedDir = resolve(nodeModulesDir, entry.name);
-          try {
-            const scopedEntries = readdirSync(scopedDir, {
-              withFileTypes: true,
-            });
-            for (const scopedEntry of scopedEntries) {
-              if (scopedEntry.isDirectory()) {
-                checkPkg(
-                  resolve(scopedDir, scopedEntry.name),
-                  `${entry.name}/${scopedEntry.name}`,
-                );
-              }
-            }
-          } catch {}
-        } else if (
-          entry.name !== targetPackageName &&
-          !entry.name.startsWith(".")
-        ) {
-          checkPkg(resolve(nodeModulesDir, entry.name), entry.name);
-        }
-      }
-    }
-  } catch {}
-
+  scan(nodeModulesDir, []);
   return dependents;
 }

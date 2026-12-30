@@ -11,7 +11,9 @@ var color = {
   magenta: ansi("35;1")
 };
 function warnDiagnostic(message) {
-  console.warn(`\x1B[33;1m[why-override] Warning: ${message}\x1B[0m`);
+  const text = `[why-override] Warning: ${message}`;
+  const useWarnColor = Boolean(process.stderr.isTTY) && !process.env.NO_COLOR && process.env.TERM !== "dumb";
+  console.warn(useWarnColor ? `\x1B[33;1m${text}\x1B[0m` : text);
 }
 
 // packages/why-override/src/selectors.js
@@ -100,28 +102,31 @@ function formatInstalledAt(date) {
   const relative = elapsedMinutes < 1 ? "just now" : elapsedMinutes < 60 ? `${Math.floor(elapsedMinutes)}m ago` : elapsedMinutes < 60 * 24 ? `${Math.floor(elapsedMinutes / 60)}h ago` : `${Math.floor(elapsedMinutes / (60 * 24))}d ago`;
   return `${stamp} (${relative})`;
 }
-function lookupTargetInObject(obj, selector) {
-  if (obj === null || typeof obj !== "object") {
+function findTargetInObject(obj, selector, index) {
+  if (index >= selector.length || obj === null || typeof obj !== "object" || Array.isArray(obj)) {
     return;
   }
-  let current = obj;
-  let found = true;
-  for (const segment of selector) {
-    if (current !== null && typeof current === "object" && segment in current) {
-      current = current[segment];
-    } else {
-      found = false;
-      break;
+  let key = "";
+  for (let end = index + 1;end <= selector.length; end++) {
+    key = end === index + 1 ? selector[index] : `${key}/${selector[end - 1]}`;
+    if (!Object.hasOwn(obj, key))
+      continue;
+    const value = obj[key];
+    if (end === selector.length) {
+      if (typeof value === "string")
+        return value;
+      continue;
+    }
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+      const nested = findTargetInObject(value, selector, end);
+      if (nested !== undefined)
+        return nested;
     }
   }
-  if (found && typeof current === "string") {
-    return current;
-  }
-  const joinedKey = selector.join("/");
-  if (typeof obj[joinedKey] === "string") {
-    return obj[joinedKey];
-  }
   return;
+}
+function lookupTargetInObject(obj, selector) {
+  return findTargetInObject(obj, selector, 0);
 }
 function getOverrideTarget(manifest, selector) {
   const sources = [
@@ -140,6 +145,97 @@ function getOverrideTarget(manifest, selector) {
 
 // packages/why-override/src/store.js
 import { readFileSync as readFileSync2 } from "node:fs";
+
+// packages/why-override/src/jsonc.js
+function stripJsonc(text) {
+  let uncommented = "";
+  let inString = false;
+  let escaped = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+  for (let i = 0;i < text.length; i++) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (inLineComment) {
+      if (ch === `
+`) {
+        inLineComment = false;
+        uncommented += ch;
+      }
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === "*" && next === "/") {
+        inBlockComment = false;
+        i++;
+      }
+      continue;
+    }
+    if (inString) {
+      uncommented += ch;
+      if (escaped)
+        escaped = false;
+      else if (ch === "\\")
+        escaped = true;
+      else if (ch === '"')
+        inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      uncommented += ch;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      inBlockComment = true;
+      i++;
+      continue;
+    }
+    uncommented += ch;
+  }
+  let cleaned = "";
+  inString = false;
+  escaped = false;
+  for (let i = 0;i < uncommented.length; i++) {
+    const ch = uncommented[i];
+    if (inString) {
+      cleaned += ch;
+      if (escaped)
+        escaped = false;
+      else if (ch === "\\")
+        escaped = true;
+      else if (ch === '"')
+        inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      cleaned += ch;
+      continue;
+    }
+    if (ch === ",") {
+      let lookahead = i + 1;
+      while (lookahead < uncommented.length && /\s/.test(uncommented[lookahead])) {
+        lookahead++;
+      }
+      if (uncommented[lookahead] === "}" || uncommented[lookahead] === "]") {
+        continue;
+      }
+    }
+    cleaned += ch;
+  }
+  return cleaned;
+}
+function parseJsonc(text) {
+  return JSON.parse(stripJsonc(text));
+}
+
+// packages/why-override/src/store.js
 function getRecordSelector(record) {
   if (record === null || typeof record !== "object" || Array.isArray(record)) {
     return;
@@ -169,7 +265,7 @@ function isValidReasonRecord(record) {
   return true;
 }
 function getPromptTimeoutSeconds(manifest) {
-  const defaultTimeout = 10;
+  const defaultTimeout = 20;
   const envTimeout = process.env.OVERRIDE_TIMEOUT;
   const projectTimeout = manifest.config?.["why-override"]?.timeout;
   const configured = envTimeout !== undefined ? envTimeout : projectTimeout;
@@ -217,8 +313,9 @@ function loadReasonStore(reasonStorePath, reasonStoreFilename) {
     reasonText = `${JSON.stringify(reasonDocument, null, 2)}
 `;
   } else {
+    const isJsonc = String(reasonStoreFilename ?? reasonStorePath).endsWith(".jsonc");
     try {
-      reasonDocument = JSON.parse(reasonText);
+      reasonDocument = isJsonc ? parseJsonc(reasonText) : JSON.parse(reasonText);
     } catch {
       reasonDocument = undefined;
     }
@@ -334,8 +431,313 @@ function runCheck(context) {
   return true;
 }
 // packages/why-override/src/doctor-deps.js
-import { existsSync, readdirSync, readFileSync as readFileSync3 } from "node:fs";
+import { existsSync as existsSync2, readdirSync, readFileSync as readFileSync4, realpathSync } from "node:fs";
+import { resolve as resolve3 } from "node:path";
+
+// packages/why-override/src/doctor-lockfiles.js
+import { existsSync, readFileSync as readFileSync3 } from "node:fs";
 import { resolve as resolve2 } from "node:path";
+
+// packages/why-override/src/doctor-jsonc.js
+function stripJsonc2(text) {
+  let output = "";
+  let inString = false;
+  let escaped = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+  for (let i = 0;i < text.length; i++) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (inLineComment) {
+      if (ch === `
+`) {
+        inLineComment = false;
+        output += ch;
+      }
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === "*" && next === "/") {
+        inBlockComment = false;
+        i++;
+      }
+      continue;
+    }
+    if (inString) {
+      output += ch;
+      if (escaped)
+        escaped = false;
+      else if (ch === "\\")
+        escaped = true;
+      else if (ch === '"')
+        inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      output += ch;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      inBlockComment = true;
+      i++;
+      continue;
+    }
+    output += ch;
+  }
+  return output.replace(/,\s*([}\]])/g, "$1");
+}
+
+// packages/why-override/src/doctor-scope.js
+function normalizeParentNames(parentSegments = []) {
+  return parentSegments.filter((segment) => segment !== ".").map((segment) => packageNameFromSegment(segment)).filter(Boolean);
+}
+function packageNameFromKey(rawKey) {
+  const key = String(rawKey).trim().replace(/^['"]|['"]$/g, "").replace(/\(.*$/, "");
+  if (key.startsWith("/")) {
+    const parts = key.slice(1).split("/");
+    if (parts.length > 1 && /^\d/.test(parts.at(-1))) {
+      return parts.slice(0, -1).join("/");
+    }
+    return parts[0];
+  }
+  const at = key.lastIndexOf("@");
+  return at > 0 ? key.slice(0, at) : key;
+}
+function packageChainFromPath(path) {
+  if (typeof path !== "string")
+    return [];
+  return path.split("node_modules/").slice(1).map((part) => part.replace(/\/$/, "")).filter(Boolean);
+}
+function matchesParent(name, path, parentNames) {
+  if (parentNames.length === 0)
+    return true;
+  if (packageNameFromSegment(name) !== parentNames.at(-1))
+    return false;
+  if (parentNames.length === 1)
+    return true;
+  const chain = packageChainFromPath(path);
+  if (chain.length < parentNames.length)
+    return true;
+  return parentNames.every((parent, index) => chain[chain.length - parentNames.length + index] === parent);
+}
+
+// packages/why-override/src/doctor-yarn.js
+function parseYarnDependencyLine(line) {
+  let rest = line.trim();
+  let name;
+  if (rest.startsWith('"') || rest.startsWith("'")) {
+    const quote = rest[0];
+    const end = rest.indexOf(quote, 1);
+    if (end < 0)
+      return null;
+    name = rest.slice(1, end);
+    rest = rest.slice(end + 1).trim();
+  } else {
+    const colon = rest.indexOf(":");
+    const space = rest.search(/\s/);
+    if (colon >= 0 && (space < 0 || colon < space)) {
+      name = rest.slice(0, colon).trim();
+      rest = rest.slice(colon + 1).trim();
+    } else if (space >= 0) {
+      name = rest.slice(0, space).trim();
+      rest = rest.slice(space + 1).trim();
+    } else {
+      return null;
+    }
+  }
+  if (rest.startsWith(":"))
+    rest = rest.slice(1).trim();
+  const spec = rest.replace(/^['"]|['"]$/g, "").replace(/^npm:/, "").trim();
+  return name && spec ? { name, spec } : null;
+}
+function parseYarnLockfile(text, targetPackageName) {
+  const dependents = [];
+  let pkgName = null;
+  let inDeps = false;
+  let depsIndent = -1;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith("#"))
+      continue;
+    const indent = rawLine.length - rawLine.trimStart().length;
+    if (indent === 0) {
+      pkgName = null;
+      inDeps = false;
+      if (!trimmed.endsWith(":") || trimmed === "__metadata:")
+        continue;
+      const descriptorList = trimmed.slice(0, -1);
+      const first = descriptorList.split(",")[0].trim().replace(/^['"]|['"]$/g, "");
+      if (first)
+        pkgName = packageNameFromKey(first);
+      continue;
+    }
+    if (!pkgName)
+      continue;
+    if (/^(dependencies|optionalDependencies|peerDependencies):$/.test(trimmed)) {
+      inDeps = true;
+      depsIndent = indent;
+      continue;
+    }
+    if (inDeps) {
+      if (indent <= depsIndent) {
+        inDeps = false;
+        continue;
+      }
+      const dep = parseYarnDependencyLine(trimmed);
+      if (dep?.name === targetPackageName) {
+        dependents.push({
+          name: pkgName,
+          path: `node_modules/${pkgName}`,
+          spec: dep.spec
+        });
+      }
+    }
+  }
+  return dependents;
+}
+
+// packages/why-override/src/doctor-lockfiles.js
+function pushUnmetDeps(dependents, name, path, info, targetPackageName) {
+  const deps = {
+    ...info?.dependencies,
+    ...info?.peerDependencies
+  };
+  if (typeof deps[targetPackageName] === "string") {
+    dependents.push({ name, path, spec: deps[targetPackageName] });
+  }
+}
+function parseNpmLockfile(text, targetPackageName) {
+  const lockfile = JSON.parse(text);
+  const dependents = [];
+  if (lockfile.packages && typeof lockfile.packages === "object") {
+    for (const [pkgPath, pkgInfo] of Object.entries(lockfile.packages)) {
+      if (!pkgPath)
+        continue;
+      const name = pkgInfo.name ?? pkgPath.replace(/^.*node_modules\//, "");
+      pushUnmetDeps(dependents, name, pkgPath, pkgInfo, targetPackageName);
+    }
+    return dependents;
+  }
+  if (lockfile.dependencies) {
+    const scan = (depsObj, parentName = "") => {
+      for (const [name, info] of Object.entries(depsObj ?? {})) {
+        if (typeof info?.requires?.[targetPackageName] === "string") {
+          dependents.push({
+            name: parentName || name,
+            path: `node_modules/${name}`,
+            spec: info.requires[targetPackageName]
+          });
+        }
+        if (info?.dependencies)
+          scan(info.dependencies, name);
+      }
+    };
+    scan(lockfile.dependencies);
+    return dependents;
+  }
+  return dependents;
+}
+function parseBunLockfile(text, targetPackageName) {
+  const lockfile = JSON.parse(stripJsonc2(text));
+  const dependents = [];
+  for (const [key, value] of Object.entries(lockfile.packages ?? {})) {
+    const info = Array.isArray(value) ? value[2] : value;
+    if (!info || typeof info !== "object")
+      continue;
+    const ident = Array.isArray(value) ? value[0] : key;
+    const name = info.name ?? packageNameFromKey(ident ?? key);
+    pushUnmetDeps(dependents, name, `node_modules/${name}`, info, targetPackageName);
+  }
+  return dependents;
+}
+function parsePnpmLockfile(text, targetPackageName) {
+  const dependents = [];
+  const seen = new Set;
+  let section = null;
+  let pkgName = null;
+  let inDeps = false;
+  let depsIndent = -1;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith("#"))
+      continue;
+    const indent = rawLine.length - rawLine.trimStart().length;
+    if (indent === 0) {
+      section = trimmed === "packages:" ? "packages" : trimmed === "snapshots:" ? "snapshots" : null;
+      pkgName = null;
+      inDeps = false;
+      continue;
+    }
+    if (!section)
+      continue;
+    if (indent === 2 && trimmed.endsWith(":")) {
+      pkgName = packageNameFromKey(trimmed.slice(0, -1));
+      inDeps = false;
+      continue;
+    }
+    if (!pkgName)
+      continue;
+    if (/^(dependencies|optionalDependencies|peerDependencies):$/.test(trimmed)) {
+      inDeps = true;
+      depsIndent = indent;
+      continue;
+    }
+    if (inDeps) {
+      if (indent <= depsIndent) {
+        inDeps = false;
+        continue;
+      }
+      const entry = trimmed.match(/^(['"]?)([^'":]+)\1:\s*(.*)$/);
+      if (!entry)
+        continue;
+      const depName = entry[2].trim();
+      if (depName !== targetPackageName)
+        continue;
+      const spec = entry[3].trim().replace(/^['"]|['"]$/g, "").replace(/\(.*$/, "");
+      if (!spec)
+        continue;
+      const dedupeKey = `${pkgName}\x00${spec}`;
+      if (seen.has(dedupeKey))
+        continue;
+      seen.add(dedupeKey);
+      dependents.push({
+        name: pkgName,
+        path: `node_modules/${pkgName}`,
+        spec
+      });
+    }
+  }
+  return dependents;
+}
+var LOCKFILE_PARSERS = [
+  ["package-lock.json", parseNpmLockfile],
+  ["pnpm-lock.yaml", parsePnpmLockfile],
+  ["yarn.lock", parseYarnLockfile],
+  ["bun.lock", parseBunLockfile]
+];
+function findDependentsInLockfile(workspaceRoot, targetPackageName, parentSegments = []) {
+  const parentNames = normalizeParentNames(parentSegments);
+  for (const [filename, parser] of LOCKFILE_PARSERS) {
+    const lockfilePath = resolve2(workspaceRoot, filename);
+    if (!existsSync(lockfilePath))
+      continue;
+    try {
+      const dependents = parser(readFileSync3(lockfilePath, "utf8"), targetPackageName);
+      return dependents.filter((dep) => matchesParent(dep.name, dep.path, parentNames));
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+// packages/why-override/src/doctor-semver.js
 function parseSemver(v) {
   const match = String(v).match(/(\d+)\.(\d+)\.(\d+)/);
   if (!match)
@@ -353,135 +755,155 @@ function compareVersions(a, b) {
     return a.minor - b.minor;
   return a.patch - b.patch;
 }
-function isSatisfied(requestedSpec, targetVersion) {
-  const targetParsed = parseSemver(targetVersion);
-  if (!targetParsed)
+function satisfiesCaret(spec, target) {
+  if (compareVersions(target, spec) < 0)
     return false;
-  const trimmed = String(requestedSpec).trim();
-  if (trimmed === targetVersion || trimmed === `^${targetVersion}` || trimmed === `~${targetVersion}`) {
+  if (spec.major > 0)
+    return target.major === spec.major;
+  if (spec.minor > 0) {
+    return target.major === 0 && target.minor === spec.minor;
+  }
+  return target.major === 0 && target.minor === 0 && target.patch === spec.patch;
+}
+function satisfiesTilde(spec, target) {
+  return target.major === spec.major && target.minor === spec.minor && compareVersions(target, spec) >= 0;
+}
+function satisfiesComparator(comparator, target) {
+  const token = comparator.trim();
+  if (!token)
+    return false;
+  const lowered = token.toLowerCase();
+  if (lowered === "*" || lowered === "x" || lowered === "latest") {
     return true;
   }
-  const gteMatch = trimmed.match(/^>=?\s*(\d+\.\d+\.\d+)/);
-  if (gteMatch) {
-    const minParsed = parseSemver(gteMatch[1]);
-    if (minParsed && compareVersions(targetParsed, minParsed) >= 0) {
-      return true;
-    }
+  if (token.startsWith("^")) {
+    const spec = parseSemver(token.slice(1));
+    return spec ? satisfiesCaret(spec, target) : false;
   }
-  const specMatch = trimmed.match(/^[\^~]?\s*(\d+)\.(\d+)\.(\d+)/);
-  if (specMatch) {
-    const specParsed = {
-      major: Number(specMatch[1]),
-      minor: Number(specMatch[2]),
-      patch: Number(specMatch[3])
-    };
-    if (trimmed.startsWith("^")) {
-      if (specParsed.major > 0 && targetParsed.major === specParsed.major) {
-        return compareVersions(targetParsed, specParsed) >= 0;
-      }
-      return false;
-    }
-    if (trimmed.startsWith("~")) {
-      if (targetParsed.major === specParsed.major && targetParsed.minor === specParsed.minor) {
-        return compareVersions(targetParsed, specParsed) >= 0;
-      }
-      return false;
-    }
+  if (token.startsWith("~")) {
+    const spec = parseSemver(token.slice(1));
+    return spec ? satisfiesTilde(spec, target) : false;
   }
-  return false;
+  const match = token.match(/^(>=|<=|>|<|=)?(.*)$/);
+  const operator = match[1] ?? "=";
+  const spec = parseSemver(match[2]);
+  if (!spec)
+    return false;
+  const comparison = compareVersions(target, spec);
+  if (operator === ">=")
+    return comparison >= 0;
+  if (operator === "<=")
+    return comparison <= 0;
+  if (operator === ">")
+    return comparison > 0;
+  if (operator === "<")
+    return comparison < 0;
+  return comparison === 0;
 }
-function findDependentsInLockfile(workspaceRoot, targetPackageName) {
-  const lockfilePath = resolve2(workspaceRoot, "package-lock.json");
-  if (!existsSync(lockfilePath))
-    return null;
-  try {
-    const lockfile = JSON.parse(readFileSync3(lockfilePath, "utf8"));
-    const dependents = [];
-    if (lockfile.packages && typeof lockfile.packages === "object") {
-      for (const [pkgPath, pkgInfo] of Object.entries(lockfile.packages)) {
-        if (!pkgPath || pkgPath === "")
-          continue;
-        const deps = {
-          ...pkgInfo.dependencies,
-          ...pkgInfo.peerDependencies
-        };
-        if (deps[targetPackageName]) {
-          const spec = deps[targetPackageName];
-          const name = pkgInfo.name ?? pkgPath.replace(/^.*node_modules\//, "");
-          dependents.push({ name, path: pkgPath, spec });
-        }
-      }
-      return dependents;
-    }
-    if (lockfile.dependencies) {
-      const scanV1Deps = (depsObj, parentName = "") => {
-        for (const [name, info] of Object.entries(depsObj ?? {})) {
-          if (info.requires?.[targetPackageName]) {
-            dependents.push({
-              name: parentName || name,
-              path: `node_modules/${name}`,
-              spec: info.requires[targetPackageName]
-            });
-          }
-          if (info.dependencies) {
-            scanV1Deps(info.dependencies, name);
-          }
-        }
-      };
-      scanV1Deps(lockfile.dependencies);
-      return dependents;
-    }
-  } catch {
-    return null;
+function satisfiesBranch(branch, target) {
+  const trimmed = branch.trim();
+  if (!trimmed)
+    return false;
+  const hyphen = trimmed.match(/^(\S+)\s+-\s+(\S+)$/);
+  if (hyphen) {
+    const min = parseSemver(hyphen[1]);
+    const max = parseSemver(hyphen[2]);
+    if (!min || !max)
+      return false;
+    return compareVersions(target, min) >= 0 && compareVersions(target, max) <= 0;
   }
-  return null;
+  const normalized = trimmed.replace(/(>=|<=|>|<|=|\^|~)\s+/g, "$1");
+  return normalized.split(/\s+/).filter(Boolean).every((part) => satisfiesComparator(part, target));
 }
-function findDependentsInNodeModules(workspaceRoot, targetPackageName) {
-  const nodeModulesDir = resolve2(workspaceRoot, "node_modules");
-  if (!existsSync(nodeModulesDir))
+function isSatisfied(requestedSpec, targetVersion) {
+  const target = parseSemver(targetVersion);
+  if (!target)
+    return false;
+  const spec = String(requestedSpec).trim();
+  if (!spec)
+    return false;
+  return spec.split("||").some((branch) => satisfiesBranch(branch, target));
+}
+
+// packages/why-override/src/doctor-deps.js
+function findDependentsInNodeModules(workspaceRoot, targetPackageName, parentSegments = []) {
+  const nodeModulesDir = resolve3(workspaceRoot, "node_modules");
+  if (!existsSync2(nodeModulesDir))
     return [];
+  const parentNames = normalizeParentNames(parentSegments);
   const dependents = [];
-  const checkPkg = (pkgDir, pkgName) => {
+  const visited = new Set;
+  const scan = (dir, chain) => {
+    let entries;
     try {
-      const manifestPath = resolve2(pkgDir, "package.json");
-      if (existsSync(manifestPath)) {
-        const pkgManifest = JSON.parse(readFileSync3(manifestPath, "utf8"));
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory())
+        continue;
+      if (entry.name === ".pnpm") {
+        const pnpmDir = resolve3(dir, ".pnpm");
+        try {
+          for (const pnpmEntry of readdirSync(pnpmDir, {
+            withFileTypes: true
+          })) {
+            if (pnpmEntry.isDirectory()) {
+              scan(resolve3(pnpmDir, pnpmEntry.name, "node_modules"), chain);
+            }
+          }
+        } catch {}
+        continue;
+      }
+      if (entry.name.startsWith("."))
+        continue;
+      if (entry.name.startsWith("@")) {
+        const scopedDir = resolve3(dir, entry.name);
+        try {
+          for (const scopedEntry of readdirSync(scopedDir, {
+            withFileTypes: true
+          })) {
+            if (scopedEntry.isDirectory()) {
+              checkPkg(resolve3(scopedDir, scopedEntry.name), `${entry.name}/${scopedEntry.name}`, chain);
+            }
+          }
+        } catch {}
+        continue;
+      }
+      checkPkg(resolve3(dir, entry.name), entry.name, chain);
+    }
+  };
+  const checkPkg = (pkgDir, pkgName, chain) => {
+    let realDir = pkgDir;
+    try {
+      realDir = realpathSync(pkgDir);
+    } catch {}
+    if (visited.has(realDir))
+      return;
+    visited.add(realDir);
+    try {
+      const manifestPath = resolve3(pkgDir, "package.json");
+      if (existsSync2(manifestPath)) {
+        const manifest = JSON.parse(readFileSync4(manifestPath, "utf8"));
         const deps = {
-          ...pkgManifest.dependencies,
-          ...pkgManifest.peerDependencies
+          ...manifest.dependencies,
+          ...manifest.peerDependencies
         };
-        if (deps[targetPackageName]) {
-          dependents.push({
-            name: pkgName,
-            path: `node_modules/${pkgName}`,
-            spec: deps[targetPackageName]
-          });
+        const spec = deps[targetPackageName];
+        const fullChain = [...chain, pkgName];
+        const pkgPath = `node_modules/${fullChain.join("/node_modules/")}`;
+        if (pkgName !== targetPackageName && typeof spec === "string" && matchesParent(pkgName, pkgPath, parentNames)) {
+          dependents.push({ name: pkgName, path: pkgPath, spec });
         }
       }
     } catch {}
-  };
-  try {
-    const entries = readdirSync(nodeModulesDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.isDirectory()) {
-        if (entry.name.startsWith("@")) {
-          const scopedDir = resolve2(nodeModulesDir, entry.name);
-          try {
-            const scopedEntries = readdirSync(scopedDir, {
-              withFileTypes: true
-            });
-            for (const scopedEntry of scopedEntries) {
-              if (scopedEntry.isDirectory()) {
-                checkPkg(resolve2(scopedDir, scopedEntry.name), `${entry.name}/${scopedEntry.name}`);
-              }
-            }
-          } catch {}
-        } else if (entry.name !== targetPackageName && !entry.name.startsWith(".")) {
-          checkPkg(resolve2(nodeModulesDir, entry.name), entry.name);
-        }
-      }
+    const nestedDir = resolve3(pkgDir, "node_modules");
+    if (existsSync2(nestedDir)) {
+      scan(nestedDir, [...chain, pkgName]);
     }
-  } catch {}
+  };
+  scan(nodeModulesDir, []);
   return dependents;
 }
 
@@ -535,7 +957,9 @@ Override Analysis:`));
     const displaySelector = formatSelector(selector);
     const reason = reasonsBySelector.get(key);
     const currentTarget = getOverrideTarget(manifest, selector);
-    const pkgName = packageNameFromSegment(selector.at(-1) ?? "");
+    const normalizedSelector = selector.filter((segment) => segment !== ".");
+    const pkgName = packageNameFromSegment(normalizedSelector.at(-1) ?? "");
+    const parentSegments = normalizedSelector.slice(0, -1);
     console.log(`
 ${color.bold(displaySelector)}`);
     if (currentTarget) {
@@ -546,8 +970,12 @@ ${color.bold(displaySelector)}`);
     } else {
       console.log(`  Reason: ${color.red("UNDOCUMENTED")}`);
     }
-    const lockfileDeps = findDependentsInLockfile(workspaceRoot, pkgName);
-    const dependents = lockfileDeps !== null ? lockfileDeps : findDependentsInNodeModules(workspaceRoot, pkgName);
+    if (!pkgName) {
+      console.log(`  Status: ${color.cyan("Unknown")} (selector does not identify a package)`);
+      continue;
+    }
+    const lockfileDeps = findDependentsInLockfile(workspaceRoot, pkgName, parentSegments);
+    const dependents = lockfileDeps !== null ? lockfileDeps : findDependentsInNodeModules(workspaceRoot, pkgName, parentSegments);
     if (dependents.length === 0) {
       console.log(`  Status: ${color.cyan("Safe to Remove")} (no parent packages found requesting "${pkgName}")`);
     } else {
@@ -650,6 +1078,13 @@ function wrapText(text, width) {
   }
   return lines;
 }
+function resolveOverrideSpec(target, manifest) {
+  if (!target.startsWith("$"))
+    return target;
+  const ref = target.slice(1);
+  const resolved = manifest?.dependencies?.[ref] ?? manifest?.devDependencies?.[ref];
+  return typeof resolved === "string" ? resolved : target;
+}
 function printOverrideTable(entries, workspaceRoot, manifest) {
   if (entries.length === 0) {
     return;
@@ -663,8 +1098,9 @@ function printOverrideTable(entries, workspaceRoot, manifest) {
   ];
   const rows = entries.map(({ selector, reason }) => {
     const target = getOverrideTarget(manifest, selector) ?? "";
+    const targetSpec = resolveOverrideSpec(target, manifest);
     const installed = getInstalledInfo(selector, workspaceRoot);
-    const versionStyle = installed.version === undefined ? color.dim : installed.version === target ? color.green : color.yellow;
+    const versionStyle = installed.version === undefined ? color.dim : target !== "" && isSatisfied(targetSpec, installed.version) ? color.green : color.yellow;
     return [
       { text: formatSelector(selector), style: color.bold },
       { text: target, style: color.magenta },
@@ -707,24 +1143,24 @@ function printOverrideTable(entries, workspaceRoot, manifest) {
   }
 }
 // packages/why-override/src/workspace.js
-import { existsSync as existsSync2, readFileSync as readFileSync4 } from "node:fs";
-import { dirname, resolve as resolve3 } from "node:path";
+import { existsSync as existsSync3, readFileSync as readFileSync5 } from "node:fs";
+import { dirname, resolve as resolve4 } from "node:path";
 function findWorkspaceRoot() {
-  let currentDir = resolve3(process.cwd());
+  let currentDir = resolve4(process.cwd());
   let nearestManifestDir;
   let workspaceRootDir;
   while (true) {
-    const manifestPath = resolve3(currentDir, "package.json");
-    if (existsSync2(manifestPath)) {
+    const manifestPath = resolve4(currentDir, "package.json");
+    if (existsSync3(manifestPath)) {
       nearestManifestDir ??= currentDir;
       try {
-        const parsed = JSON.parse(readFileSync4(manifestPath, "utf8"));
+        const parsed = JSON.parse(readFileSync5(manifestPath, "utf8"));
         if (parsed?.workspaces !== undefined) {
           workspaceRootDir = currentDir;
         }
       } catch {}
     }
-    if (existsSync2(resolve3(currentDir, "pnpm-workspace.yaml"))) {
+    if (existsSync3(resolve4(currentDir, "pnpm-workspace.yaml"))) {
       workspaceRootDir = currentDir;
     }
     const parentDir = dirname(currentDir);
@@ -733,17 +1169,17 @@ function findWorkspaceRoot() {
     }
     currentDir = parentDir;
   }
-  return workspaceRootDir ?? nearestManifestDir ?? resolve3(process.cwd());
+  return workspaceRootDir ?? nearestManifestDir ?? resolve4(process.cwd());
 }
 function findReasonStorePath(root) {
   const candidates = [
-    resolve3(root, ".override-reasons.json"),
-    resolve3(root, ".override-reasons.jsonc"),
-    resolve3(root, "override-reasons.json"),
-    resolve3(root, "override-reasons.jsonc")
+    resolve4(root, ".override-reasons.json"),
+    resolve4(root, ".override-reasons.jsonc"),
+    resolve4(root, "override-reasons.json"),
+    resolve4(root, "override-reasons.jsonc")
   ];
   for (const candidate of candidates) {
-    if (existsSync2(candidate)) {
+    if (existsSync3(candidate)) {
       return candidate;
     }
   }
