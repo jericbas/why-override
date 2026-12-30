@@ -95,7 +95,7 @@ If the root already has a `preinstall` command, keep it and append `why-override
 }
 ```
 
-The tool does not edit the consumer's package manifest. If `.override-reasons.json` does not yet exist, it is created automatically when the first interactive reason is saved (legacy `override-reasons.json` is also recognized). Save and commit both files with your dependency changes.
+The tool does not edit the consumer's package manifest during normal installs or checks. Only the explicit `why-override init` command updates `scripts.preinstall`. If `.override-reasons.json` does not yet exist, it is created automatically when the first interactive reason is saved or when running `why-override init` (legacy `override-reasons.json` is also recognized). Save and commit both files with your dependency changes.
 
 ## Use
 
@@ -219,12 +219,37 @@ npx why-override clean
 
 This strips orphaned selectors from `.override-reasons.json` while preserving all active records and clean JSON formatting.
 
+### Quick Setup (`init`)
+
+To configure `scripts.preinstall` in `package.json` and initialize `.override-reasons.json` if missing:
+
+```sh
+npx why-override init
+```
+
+If `scripts.preinstall` already exists without `why-override`, `init` appends `&& why-override`. Running `init` again is idempotent.
+
+### Machine-Readable Output (`--json` and `--markdown`)
+
+Pass `--json` or `--markdown` to the default command, `check`, or `doctor` for CI pipelines and pull request comments:
+
+```sh
+npx why-override --json
+npx why-override --markdown
+npx why-override check --json
+npx why-override check --markdown
+npx why-override doctor --json
+npx why-override doctor --markdown
+```
+
 ### Upstream Resolution Detection (`doctor`)
 
 To check whether declared overrides are still needed by your dependency graph or whether upstream parent packages have already updated to compatible versions:
 
 ```sh
 npx why-override doctor
+# Exit non-zero when any override is Safe to Remove or UNDOCUMENTED:
+npx why-override doctor --check
 ```
 
 The `doctor` command inspects your package lockfile or `node_modules` to determine what versions upstream parent packages natively request:
@@ -267,7 +292,25 @@ You can also customize the interactive prompt question text via `OVERRIDE_QUESTI
 
 `OVERRIDE_QUESTION` takes precedence over project configuration. If the value is missing or empty, the prompt falls back to `"Why do you need to override this?"`. The override selector and `(auto-skips in Xs)` countdown continue to be appended.
 
-Reasons last updated 30 days ago or more receive a review advisory. Malformed records and records whose selectors are no longer present in root overrides also produce warnings. These conditions do not block installation or automatically rewrite or remove the reason file. Stale records must be cleaned up deliberately.
+Reasons last updated 30 days ago or more receive a review advisory by default. Configure the cadence via `config["why-override"].reviewDays` in the root `package.json`:
+
+```json
+{
+  "config": {
+    "why-override": {
+      "reviewDays": 14
+    }
+  }
+}
+```
+
+Reason records may also include optional governance metadata fields:
+
+- `expiresAt`: ISO-8601 date or UTC timestamp (`YYYY-MM-DD`, `YYYY-MM-DDTHH:mm:ssZ`, or `YYYY-MM-DDTHH:mm:ss.sssZ`). `why-override check` fails when an active override is past its `expiresAt` value.
+- `ticket`: non-empty issue or ticket reference string (for example `"JIRA-123"`).
+- `cve`: non-empty CVE identifier string (for example `"CVE-2026-0001"`).
+
+Malformed records and records whose selectors are no longer present in root overrides also produce warnings. These conditions do not block installation or automatically rewrite or remove the reason file. Stale records must be cleaned up deliberately.
 
 ## Coverage
 

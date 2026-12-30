@@ -89,7 +89,9 @@ This checks that the tarball includes the package README, license, manifest, and
 - `.override-reasons.json` stores selector paths, explanations, and timestamps, not override targets.
 - Selector identity is an array of literal path segments. Do not add npm dependency-tree or semver resolution to the CLI.
 - Aging, malformed data, and stale records warn without blocking installation or automatically rewriting developer-authored data.
-- The CLI does not modify a consumer's package manifest to install a hook. Consumers explicitly configure their root `preinstall` script; see the package README.
+- The CLI does not modify a consumer's package manifest during normal installs or checks; only the explicit `why-override init` command updates `scripts.preinstall` and creates `.override-reasons.json` when missing.
+- Optional reason metadata supports `expiresAt` (ISO-8601 date or UTC timestamp), `ticket`, and `cve`; review cadence defaults to 30 days and is configurable via `config["why-override"].reviewDays`.
+- Default listing, `check`, and `doctor` support `--json` and `--markdown` output flags, and `doctor --check` exits non-zero on `Safe to Remove` or `UNDOCUMENTED` overrides.
 
 ## Repository guidance
 

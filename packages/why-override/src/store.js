@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { warnDiagnostic } from "./color.js";
 import { parseJsonc } from "./jsonc.js";
+import { isValidRecordMetadata } from "./metadata.js";
 import { formatSelector, getOverrideTarget, selectorKey } from "./selectors.js";
 
 export function getRecordSelector(record) {
@@ -35,8 +36,8 @@ export function isValidReasonRecord(record) {
   const selector = getRecordSelector(record);
   if (
     selector === undefined ||
-    (typeof record.reason === "string" && record.reason.trim() === "") ||
     typeof record.reason !== "string" ||
+    record.reason.trim() === "" ||
     !isUtcTimestamp(record.createdAt) ||
     !isUtcTimestamp(record.updatedAt)
   ) {
@@ -49,13 +50,11 @@ export function isValidReasonRecord(record) {
     record.workspaces !== undefined &&
     (!Array.isArray(record.workspaces) ||
       record.workspaces.length === 0 ||
-      !record.workspaces.every(
-        (workspace) => typeof workspace === "string" && workspace.length > 0,
-      ))
+      record.workspaces.some((w) => typeof w !== "string" || w.length === 0))
   ) {
     return false;
   }
-  return true;
+  return isValidRecordMetadata(record);
 }
 
 export function getPromptTimeoutSeconds(manifest) {
