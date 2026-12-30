@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.4.0](https://github.com/jericbas/why-override/compare/v1.3.1...v1.4.0) (2026-12-30)
+
+
+### Features
+
+* **cli:** add configurable reviewDays/expiresAt, --json/--markdown output, init, and doctor --check ([#70](https://github.com/jericbas/why-override/issues/70)) ([d6023a4](https://github.com/jericbas/why-override/commit/d6023a45378c46a1355fd2af800ea3c37f6d35d6))
+* **pkg:** add CommonJS entry point and TypeScript declarations ([#67](https://github.com/jericbas/why-override/issues/67)) ([64ca879](https://github.com/jericbas/why-override/commit/64ca87979ece8b05412450f0b2127d481925feea))
+* **prompt:** default timeout to 20s and support custom question ([#68](https://github.com/jericbas/why-override/issues/68)) ([5e7f00e](https://github.com/jericbas/why-override/commit/5e7f00ede4ac7142b0b2fa87d08110ab2ab8e50d))
+
+
+### Bug Fixes
+
+* **cli:** handle early flags, table range targets, and selector/color edge cases ([#71](https://github.com/jericbas/why-override/issues/71)) ([02b4650](https://github.com/jericbas/why-override/commit/02b4650a11b42284fb16f98e2bc7ca1d53064a00))
+* **doctor:** handle dot selectors, zero-major ranges, and multi-pm dependents ([#66](https://github.com/jericbas/why-override/issues/66)) ([f0f4b06](https://github.com/jericbas/why-override/commit/f0f4b060fe6b2767c18d0c0858c03f25b8cea997))
+* **store:** guard refresh writes and parse jsonc reason stores ([#69](https://github.com/jericbas/why-override/issues/69)) ([7be5b27](https://github.com/jericbas/why-override/commit/7be5b276dd9831a7ddd0250dbdd401bc616bf4ad))
+
 ## [1.3.1](https://github.com/jericbas/why-override/compare/v1.3.0...v1.3.1) (2026-10-22)
 
 
