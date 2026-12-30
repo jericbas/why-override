@@ -26,7 +26,7 @@ export function findDependentsInNodeModules(
       return;
     }
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
       if (entry.name === ".pnpm") {
         const pnpmDir = resolve(dir, ".pnpm");
         try {
@@ -47,7 +47,7 @@ export function findDependentsInNodeModules(
           for (const scopedEntry of readdirSync(scopedDir, {
             withFileTypes: true,
           })) {
-            if (scopedEntry.isDirectory()) {
+            if (scopedEntry.isDirectory() || scopedEntry.isSymbolicLink()) {
               checkPkg(
                 resolve(scopedDir, scopedEntry.name),
                 `${entry.name}/${scopedEntry.name}`,
@@ -67,8 +67,9 @@ export function findDependentsInNodeModules(
     try {
       realDir = realpathSync(pkgDir);
     } catch {}
-    if (visited.has(realDir)) return;
-    visited.add(realDir);
+    const visitKey = `${realDir}\0${chain.join("/")}`;
+    if (visited.has(visitKey)) return;
+    visited.add(visitKey);
 
     try {
       const manifestPath = resolve(pkgDir, "package.json");

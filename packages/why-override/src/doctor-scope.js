@@ -19,7 +19,7 @@ export function packageNameFromKey(rawKey) {
     }
     return parts[0];
   }
-  const at = key.lastIndexOf("@");
+  const at = key.indexOf("@", key.startsWith("@") ? 1 : 0);
   return at > 0 ? key.slice(0, at) : key;
 }
 

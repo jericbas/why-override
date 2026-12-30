@@ -498,7 +498,40 @@ function stripJsonc2(text) {
     }
     output += ch;
   }
-  return output.replace(/,\s*([}\]])/g, "$1");
+  return stripTrailingCommas(output);
+}
+function stripTrailingCommas(text) {
+  let output = "";
+  let inString = false;
+  let escaped = false;
+  for (let i = 0;i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      output += ch;
+      if (escaped)
+        escaped = false;
+      else if (ch === "\\")
+        escaped = true;
+      else if (ch === '"')
+        inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      output += ch;
+      continue;
+    }
+    if (ch === ",") {
+      let j = i + 1;
+      while (j < text.length && /\s/.test(text[j]))
+        j++;
+      if (text[j] === "}" || text[j] === "]") {
+        continue;
+      }
+    }
+    output += ch;
+  }
+  return output;
 }
 
 // packages/why-override/src/doctor-scope.js
@@ -514,7 +547,7 @@ function packageNameFromKey(rawKey) {
     }
     return parts[0];
   }
-  const at = key.lastIndexOf("@");
+  const at = key.indexOf("@", key.startsWith("@") ? 1 : 0);
   return at > 0 ? key.slice(0, at) : key;
 }
 function packageChainFromPath(path) {
@@ -849,7 +882,7 @@ function findDependentsInNodeModules(workspaceRoot, targetPackageName, parentSeg
       return;
     }
     for (const entry of entries) {
-      if (!entry.isDirectory())
+      if (!entry.isDirectory() && !entry.isSymbolicLink())
         continue;
       if (entry.name === ".pnpm") {
         const pnpmDir = resolve3(dir, ".pnpm");
@@ -872,7 +905,7 @@ function findDependentsInNodeModules(workspaceRoot, targetPackageName, parentSeg
           for (const scopedEntry of readdirSync(scopedDir, {
             withFileTypes: true
           })) {
-            if (scopedEntry.isDirectory()) {
+            if (scopedEntry.isDirectory() || scopedEntry.isSymbolicLink()) {
               checkPkg(resolve3(scopedDir, scopedEntry.name), `${entry.name}/${scopedEntry.name}`, chain);
             }
           }
@@ -887,9 +920,10 @@ function findDependentsInNodeModules(workspaceRoot, targetPackageName, parentSeg
     try {
       realDir = realpathSync(pkgDir);
     } catch {}
-    if (visited.has(realDir))
+    const visitKey = `${realDir}\x00${chain.join("/")}`;
+    if (visited.has(visitKey))
       return;
-    visited.add(realDir);
+    visited.add(visitKey);
     try {
       const manifestPath = resolve3(pkgDir, "package.json");
       if (existsSync2(manifestPath)) {
