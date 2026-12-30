@@ -771,7 +771,6 @@ function printOverrideTable(entries, workspaceRoot, manifest) {
 // packages/why-override/src/workspace.js
 var import_node_fs5 = require("node:fs");
 var import_node_path3 = require("node:path");
-var import_node_url = require("node:url");
 function findWorkspaceRoot() {
   let currentDir = import_node_path3.resolve(process.cwd());
   let nearestManifestDir;
@@ -796,7 +795,7 @@ function findWorkspaceRoot() {
     }
     currentDir = parentDir;
   }
-  return workspaceRootDir ?? nearestManifestDir ?? import_node_path3.resolve(import_node_path3.dirname(import_node_url.fileURLToPath("file:///home/je/projects/worktrees/56/packages/why-override/src/workspace.js")), "../../..");
+  return workspaceRootDir ?? nearestManifestDir ?? import_node_path3.resolve(process.cwd());
 }
 function findReasonStorePath(root) {
   const candidates = [

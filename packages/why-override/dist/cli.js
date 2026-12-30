@@ -1147,7 +1147,6 @@ function runPrune(context) {
 // packages/why-override/src/workspace.js
 import { existsSync as existsSync2, readFileSync as readFileSync4 } from "node:fs";
 import { dirname, resolve as resolve3 } from "node:path";
-import { fileURLToPath } from "node:url";
 function findWorkspaceRoot() {
   let currentDir = resolve3(process.cwd());
   let nearestManifestDir;
@@ -1172,7 +1171,7 @@ function findWorkspaceRoot() {
     }
     currentDir = parentDir;
   }
-  return workspaceRootDir ?? nearestManifestDir ?? resolve3(dirname(fileURLToPath(import.meta.url)), "../../..");
+  return workspaceRootDir ?? nearestManifestDir ?? resolve3(process.cwd());
 }
 function findReasonStorePath(root) {
   const candidates = [
